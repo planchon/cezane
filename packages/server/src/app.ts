@@ -12,17 +12,24 @@ import {
   type ReelSummary,
   type ServerEvent,
   type ServerState,
+  type TextAction,
   type Version,
+  applyOps,
   contentAnchorAt,
   cutoutAssets,
   effectiveGrade,
   gradeFileKey,
   montageDuration,
   newId,
+  phrasesText,
+  takesToSearch,
+  textDoc,
+  textOps,
 } from "@cezane/core";
 import {
   CACHE_DIR,
   cacheDir,
+  captionsOps,
   captureIos,
   captureSlug,
   captureWeb,
@@ -49,7 +56,7 @@ import {
   type WebAction,
   withRenderLog,
 } from "@cezane/engine";
-import { ClaudeRunner } from "./claude";
+import { ClaudeRunner, TAKES_GUIDE } from "./claude";
 import { cliSettings, decide, describeRequest, type PermissionContext, requestExample, SettingsStore } from "./permissions";
 import { checkAssets, classifyFailure, clipsUsing, legacyFailure, missingMessage, readRenderLog, RenderFailureError, repairPrompt, usedAssets } from "./failures";
 import { Jobs, type Scheduler } from "./jobs";
@@ -71,6 +78,7 @@ export type ProjectContext = {
   watch?: boolean; // follow Rushes/, Générés/, Captures/ (default true)
   onChange?: () => void; // the project summary may have changed (home tab)
   settings?: SettingsStore; // ~/Cezane/settings.json: what Claude may do without asking (shared by every project)
+  autoTakes?: boolean; // Claude looks for repeated takes when rushes arrive (default: unless CEZANE_AUTO_TAKES=0)
 };
 
 export type CaptureRequest = {
@@ -106,7 +114,9 @@ export class Cezane {
   private importing = new Set<string>();
   private ingests = new Map<string, Promise<Job>>();
   /** The running Claude session: its reel (pinned when it started), the comments it handles, the revision it started from. */
-  private session?: { montageId: string; comments: string[]; fromRevision: number; render: boolean; repair?: string };
+  private session?: { montageId: string; comments: string[]; fromRevision: number; render: boolean; repair?: string; takes?: string[] };
+  private takesTimer?: ReturnType<typeof setTimeout>;
+  private takesTried = new Set<string>(); // reel + sources already given to Claude for repeated takes (no retry loop)
 
   constructor(
     readonly store: ProjectStore,
@@ -130,6 +140,7 @@ export class Cezane {
       this.watcher = new FolderWatcher(store.dir, () => void this.sync.sync().catch((e) => console.error(`[watch] ${store.dir}: ${e}`)));
       this.watcher.start();
     }
+    this.scheduleTakes(); // rushes already in a reel that Claude has not read yet
   }
 
   get port() {
@@ -147,6 +158,7 @@ export class Cezane {
     this.ctx.scheduler.cancelProject(this.id);
     this.offJobs();
     clearTimeout(this.stateTimer);
+    clearTimeout(this.takesTimer);
     this.listeners.clear();
   }
 
@@ -221,6 +233,7 @@ export class Cezane {
     for (const l of this.listeners) l(e);
   }
   changed() {
+    this.scheduleTakes();
     clearTimeout(this.stateTimer);
     this.stateTimer = setTimeout(() => {
       this.broadcast({ type: "state", state: this.state() });
@@ -252,6 +265,7 @@ export class Cezane {
         model: s.project.settings.claudeModel,
         montageId: running ? this.session?.montageId : undefined,
         repairing: running ? this.session?.repair : undefined,
+        takes: running && this.session?.takes ? true : undefined,
       },
       reels: this.reels(),
     };
@@ -748,6 +762,85 @@ export class Cezane {
     this.session = { montageId: reel.id, comments: batch.map((c) => c.id), fromRevision: reel.revision, render: true };
     const list = batch.map((c) => `${c.id} (#${c.n})`).join(", ");
     this.claude.start(`Handle these review comments on the montage: ${list}. Get their context with comment_context, fix them, then reply to each.`, `${batch.length} commentaire(s)`, undefined, this.mcpUrl(reel.id));
+    this.changed();
+  }
+
+  /**
+   * An edit from the Texte panel (cut or put back text, keep a take, "not a repeat"), computed on
+   * the current montage and recorded as one revision of the user. Text that comes back is missing
+   * from the captions: they are made again, with the same look.
+   */
+  textAction(a: TextAction): { summary: string[]; revision: number } {
+    const reel = this.store.reel();
+    if (this.claude.running && this.session?.montageId === reel.id && !this.session.takes) throw Object.assign(new Error("Claude travaille sur ce reel : attends qu'il ait fini"), { status: 409 });
+    const s = this.store;
+    const { ops, summary } = textOps(reel.montage, s.transcript, s.analysis, a);
+    if (!ops.length) throw Object.assign(new Error("rien à changer"), { status: 400 });
+    if (ops.some((o) => o.op === "insert_range")) {
+      const after = applyOps(reel.montage, ops).montage;
+      for (const t of after.tracks) {
+        const caps = t.clips.find((c) => c.type === "captions");
+        if (caps?.type === "captions") ops.push(...captionsOps(after, s.transcript, { style: caps.style, position: caps.position, y: caps.y, color: caps.color, track: t.id }).ops);
+      }
+    }
+    const r = reel.edit(ops, "user", summary);
+    this.changed();
+    return r;
+  }
+
+  // ───── repeated takes: Claude reads the text of the reel and groups the takes ─────
+
+  /**
+   * When a transcribed rush is on the main track of a reel and Claude has not read it yet (and no
+   * rush of that reel is still being transcribed), a short session looks for repeated takes. A few
+   * seconds after the last change, so that rushes added together are read together.
+   */
+  private scheduleTakes() {
+    if (!(this.ctx.autoTakes ?? process.env.CEZANE_AUTO_TAKES !== "0")) return;
+    clearTimeout(this.takesTimer);
+    this.takesTimer = setTimeout(() => {
+      if (this.claude.running) return; // checked again when the session ends
+      for (const ref of this.store.project.montages) {
+        const m = this.store.reel(ref.id).montage;
+        const { pending, waiting } = takesToSearch(m, this.store.project.assets);
+        const key = `${ref.id}:${pending.sort().join(",")}`;
+        if (!pending.length || waiting || this.takesTried.has(key)) continue;
+        this.takesTried.add(key);
+        try {
+          this.findTakes(ref.id);
+        } catch (e) {
+          console.error("repeated takes:", e);
+        }
+        return;
+      }
+    }, 3000);
+  }
+
+  /** The sources the repeated-takes pass of this reel reads (or would read now). */
+  takesSearched(reelId: string): string[] {
+    if (this.session?.takes && this.session.montageId === reelId) return this.session.takes;
+    const m = this.store.reel(reelId).montage;
+    return [...takesToSearch(m, this.store.project.assets).pending, ...(m.takes?.searched ?? [])];
+  }
+
+  /** Starts the repeated-takes pass on a reel: the numbered text in the prompt, the `takes` tool only. */
+  findTakes(reelId = this.store.activeId) {
+    if (this.claude.running) throw Object.assign(new Error("Claude travaille déjà : réessaie quand il a fini"), { status: 409 });
+    const s = this.store;
+    const reel = s.reel(reelId);
+    const doc = textDoc(reel.montage, s.transcript, s.analysis);
+    if (!doc.words.length) throw Object.assign(new Error("pas de texte dans ce reel"), { status: 400 });
+    const name = (id: string) => s.project.assets.find((a) => a.id === id)?.name ?? id;
+    const prompt = [
+      "Find the repeated takes in this reel. A take can span several phrases; a false start can be a single phrase or part of the next one. Lines said again on purpose (a reminder, a callback at the end) are not takes. Words in ~tildes~ are already cut from the montage: still group them.",
+      "",
+      phrasesText(doc, name),
+      "",
+      'Call `takes` once with every group: the takes in order, as phrase numbers or ranges ("3", "4-6"), and a short note in French only when it helps choosing. No repeated takes: call it with groups []. Then stop.',
+    ].join("\n");
+    const searched = [...new Set(doc.words.map((w) => w.assetId))];
+    this.session = { montageId: reel.id, comments: [], fromRevision: reel.revision, render: false, takes: searched };
+    this.claude.start(prompt, "Prises en double", undefined, `${this.mcpUrl(reel.id)}&only=takes,approve`, { tools: ["takes"], guide: TAKES_GUIDE });
     this.changed();
   }
 

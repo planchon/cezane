@@ -9,6 +9,7 @@ import { Resizer, usePanelSize } from "../ui/Resizer";
 import { FailureCard } from "../ui/RenderFailure";
 import { attempt } from "../ui/toast";
 import { commentAvatar, shotsOf } from "./clips";
+import { SourcePreview } from "./SourcePreview";
 import { Timeline } from "./Timeline";
 
 type Draft =
@@ -104,6 +105,13 @@ export function MontageView() {
     if (v) v.addEventListener("loadedmetadata", () => playhead.seek(f), { once: true });
   }, [version?.id]);
 
+  // A rush played from the Texte panel takes the stage: the version pauses, its keys go to the rush.
+  const previewing = useRef(false);
+  previewing.current = Boolean(ui.preview);
+  useEffect(() => {
+    if (ui.preview) videoA.current?.pause();
+  }, [ui.preview]);
+
   // Transport keys: Space, ←/→, J/K/L.
   useEffect(() => {
     let rewind: ReturnType<typeof setInterval> | undefined;
@@ -112,7 +120,7 @@ export function MontageView() {
       rewind = undefined;
     };
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest("input, textarea, select") || e.metaKey || e.ctrlKey) return;
+      if ((e.target as HTMLElement).closest("input, textarea, select") || e.metaKey || e.ctrlKey || previewing.current) return;
       const v = videoA.current;
       if (!v) return;
       const k = e.key.toLowerCase();
@@ -157,6 +165,7 @@ export function MontageView() {
   const maxW = (box.w - (count - 1) * 32) / count;
   const screenH = Math.max(120, Math.min(box.h, maxW / aspect));
   const screenW = screenH * aspect;
+  const soloH = Math.max(120, Math.min(box.h, box.w / aspect));
 
   const openComposer = useCallback(
     (d: Draft, at: { x: number; y: number }) => {
@@ -186,6 +195,8 @@ export function MontageView() {
   return (
     <>
       <div className="cv" ref={stage}>
+        {ui.preview && <SourcePreview w={soloH * aspect} h={soloH} top={STAGE_TOP} />}
+        <div style={{ display: ui.preview ? "none" : "contents" }}>
         {version?.status === "error" ? (
           <div className="no-version fail-stage-wrap">
             <FailureCard version={version} variant="stage" />
@@ -226,6 +237,7 @@ export function MontageView() {
             />
           </div>
         )}
+        </div>
         {draft && <Composer draft={draft} fps={fps} versionN={version?.n} onCancel={() => setDraft(undefined)} onSubmit={submit} />}
         <Toolbar />
       </div>

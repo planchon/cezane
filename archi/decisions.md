@@ -165,3 +165,14 @@ enregistrement d'écran est accompagné d'un `events.json` (clics, saisie, défi
 scène de capture rejoue ces interactions avec le curseur à la Figma, aux bons instants. Le web est
 enregistré par Chrome (horodatage exact). Sur iOS, les instants notés sont recalés sur les
 changements visibles de l'image.
+
+**D47 — Les prises en double : Claude les trouve, je choisis.** Le texte du reel est un onglet
+du panneau de droite (Texte), à côté de Commentaires et Claude. On y coupe du texte (⌫) ou on
+remet du texte barré, et un clic sur un mot lit le rush au centre, sans rendu. Ce qui est un
+doublon, c'est Claude qui le décide, pas un calcul : une session courte (outil `takes` seul, texte
+numéroté dans le prompt, aucune image) part toute seule dès qu'un rush transcrit arrive dans un
+reel. Claude ne coupe jamais une prise : il groupe, note ce qui aide à choisir, et je tranche. La
+dernière prise est présélectionnée, et « Garder les dernières partout » tranche tout d'un coup.
+Options écartées : une vue Texte à part entière, une détection déterministe (même avec Claude en
+complément), une recherche seulement sur bouton, Claude qui garde la dernière prise d'office ou
+présélectionne celle qu'il préfère. Détails dans [texte.md](texte.md).

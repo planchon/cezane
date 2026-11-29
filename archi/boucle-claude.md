@@ -44,6 +44,7 @@ Peu d'outils, avec des descriptions courtes.
 |---|---|
 | `overview` | résumé compact du projet : documents, assets, clips et éléments avec ids, commentaires ouverts |
 | `transcript` | transcript horodaté d'un asset ou d'une plage de la timeline |
+| `takes` | les prises en double (même plan filmé plusieurs fois), en plages de phrases ; avec `groups`, Claude les enregistre (remplace la liste). Une session courte dédiée les cherche à l'arrivée des rushes. Claude n'en coupe jamais : je choisis ([texte.md](texte.md)) |
 | `look` | une seule image : grille de frames ou d'éléments étiquetés, zoom sur une zone, ou avant/après |
 | `comment_context` | le dossier de commentaire d'un ou plusieurs commentaires |
 | `edit` | lot d'opérations sur le montage → une révision ; renvoie un résumé des changements |

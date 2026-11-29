@@ -106,6 +106,7 @@ export type ClaudeStatus = {
   model: string;
   montageId?: string; // the reel the running session edits (pinned when it started)
   repairing?: string; // the failed version the running session repairs (POST /api/versions/:id/repair)
+  takes?: boolean; // the running session is the repeated-takes pass (the text stays editable)
 };
 
 export type ServerState = {

@@ -67,8 +67,8 @@ Un sélecteur flottant en haut de la zone de travail : **Timeline · Canvas · M
   + pour ajouter ou importer. Dans le canvas s'ajoutent les outils de création libre (texte,
   note, flèche, section, dessin).
 - **Panneau de gauche** : les assets du projet.
-- **Panneau de droite contextuel** : commentaires, propriétés de la sélection, ou activité de
-  Claude.
+- **Panneau de droite contextuel** : propriétés de la sélection, commentaires, texte du reel
+  (couper, remettre, choisir les prises en double, [texte.md](texte.md)) ou activité de Claude.
 - **Barre de prompt** dans le canvas, qui apparaît quand une sélection peut servir à générer.
 - **Fil d'activité de Claude** : chaque outil appelé, en direct, et les demandes de permission
   à valider. L'interface sert surtout à regarder ce qui se passe et à rester attentif.

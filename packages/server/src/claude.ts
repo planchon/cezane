@@ -6,6 +6,7 @@ import { newId } from "@cezane/core";
 export const TOOL_NAMES = [
   "overview",
   "transcript",
+  "takes",
   "look",
   "comment_context",
   "edit",
@@ -27,6 +28,7 @@ Rules:
 - Start with \`overview\` (ids, frames, open comments). Times are frames at the montage fps (30) unless a field says seconds.
 - Comments: call \`comment_context\` once for all the comments you handle, fix them with as few \`edit\` batches as possible, then \`reply\` to each one (status "fixed") explaining briefly what you changed. Never mark a comment validated: only the user does.
 - Use deterministic tools when they fit: cut_silences, captions, audio_cleanup. Use \`transcript\` with a frame range instead of reading whole transcripts.
+- Repeated takes (the user films the same line several times): a dedicated pass finds them when rushes arrive; \`takes\` lists them. Never cut a repeated take yourself, even the bad ones: the user chooses in the Texte panel. If you notice groups that are wrong or missing, call \`takes\` with the full corrected list (it replaces them). End your reply with how many groups are left to choose, if any.
 - Check visual changes with ONE \`look\` call (several frames in one image, or compare:"previous"); don't look at every step. Do not call \`render\`: the server renders a new version when you finish, unless the user asked for a render.
 - Be token-frugal: short tool inputs, short replies, no recap of the whole project at the end — two sentences max.
 - Answer the user in the language of their comments (usually French).
@@ -38,6 +40,9 @@ Style (TikTok codes, 1080x1920):
 - Green screen: green_screen tool, background change every 3–5 s.
 - Color: a montage grade (set_settings grade) gives footage a look; "drame" for dramatic, "film" for soft, "provence" for warm. Text and graphics are never graded.
 - Screenshots for docs/onboarding/help: ScreenshotShowcase with label + caption + muted, a Figma cursor on what to click, a loupe on small details.`;
+
+/** The repeated-takes pass: one tool call from the numbered text in the prompt, nothing else. */
+export const TAKES_GUIDE = `You find repeated takes in the transcript of a video for Cezane, a video editing tool. The creator often films the same line several times (retakes, false starts, a sentence started again, rephrased retakes) and keeps only one take. You only group the takes: the user listens and picks the one to keep. Answer with ONE call to the \`takes\` tool and nothing else: no other tool, no text.`;
 
 /**
  * mcpUrl: the project's MCP endpoint (http://127.0.0.1:<port>/api/p/<projectId>/mcp).
@@ -71,8 +76,11 @@ export class ClaudeRunner {
     this.o.onEvent(ev);
   }
 
-  /** `mcpUrl`: this session's MCP endpoint (default: the project's), e.g. pinned to a reel with ?reel=<id>. */
-  start(prompt: string, task: string, model = this.o.model, mcpUrl = this.o.mcpUrl) {
+  /**
+   * `mcpUrl`: this session's MCP endpoint (default: the project's), e.g. pinned to a reel with ?reel=<id>.
+   * `only`: a narrow session (the repeated-takes pass): just these Cezane tools, no built-in tool, its own guide.
+   */
+  start(prompt: string, task: string, model = this.o.model, mcpUrl = this.o.mcpUrl, only?: { tools: string[]; guide: string }) {
     if (this.running) throw new Error("Claude is already working");
     const cfg = join(this.o.dir, ".cezane/mcp.json");
     writeFileSync(cfg, JSON.stringify({ mcpServers: { cezane: { type: "http", url: mcpUrl } } }));
@@ -93,10 +101,11 @@ export class ClaudeRunner {
       "--permission-prompt-tool",
       "mcp__cezane__approve",
       "--allowedTools",
-      TOOL_NAMES.map((t) => `mcp__cezane__${t}`).join(","),
+      (only?.tools ?? TOOL_NAMES).map((t) => `mcp__cezane__${t}`).join(","),
+      ...(only ? ["--tools", ""] : []),
       ...(this.o.settings ? ["--settings", settings] : []),
       "--append-system-prompt",
-      GUIDE,
+      only?.guide ?? GUIDE,
       prompt,
     ];
     this.events = [];

@@ -7,6 +7,13 @@ export function newId(prefix: string): string {
 
 export const clipEnd = (c: Clip) => c.start + c.duration;
 
+/** Short stable hash (djb2, base 36) for ids derived from content. */
+export function shortHash(s: string): string {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+
 export function montageDuration(m: Montage): number {
   let end = 0;
   for (const t of m.tracks) for (const c of t.clips) end = Math.max(end, clipEnd(c));

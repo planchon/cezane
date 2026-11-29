@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, normalize, resolve, sep } from "node:path";
-import { Anchor, CanvasDoc, type GenerateRequest, newId, type Op, type PermissionsPatch, type ProjectsEvent, type ServerEvent } from "@cezane/core";
+import { Anchor, CanvasDoc, type GenerateRequest, newId, type Op, type PermissionsPatch, type ProjectsEvent, type ServerEvent, TextActionSchema } from "@cezane/core";
 import { CACHE_DIR, LIBRARY_DIR, listModels, REPO_DIR } from "@cezane/engine";
 import type { CaptureRequest, Cezane } from "./app";
 import type { Hub } from "./hub";
@@ -215,6 +215,16 @@ const projectRoutes: ProjectRoute[] = [
     ],
     ["GET", /^\/api\/transcript\/([\w-]+)$/, (_r, m, app) => json(app.store.transcript(m[1]!) ?? null)],
     ["GET", /^\/api\/waveform\/([\w-]+)$/, (_r, m, app) => json(app.store.waveform(m[1]!) ?? null)],
+    ["GET", /^\/api\/analysis\/([\w-]+)$/, (_r, m, app) => json(app.store.analysis(m[1]!) ?? null)],
+    ["POST", /^\/api\/takes\/search$/, (_r, _m, app) => (app.findTakes(), json({ ok: true }))],
+    [
+      "POST",
+      /^\/api\/text$/,
+      async (req, _m, app) => {
+        const a = TextActionSchema.parse(await req.json());
+        return json(app.textAction(a));
+      },
+    ],
     [
       "GET",
       /^\/api\/graphics$/,

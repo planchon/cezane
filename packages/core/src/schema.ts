@@ -228,6 +228,22 @@ export const AudioPatch = z.object({ targetLufs: z.number(), voice: VoicePreset,
 
 export const musicMode = (a: Pick<AudioSettings, "duck">): MusicMode => (a.duck === true ? "bed" : a.duck === false ? "off" : a.duck);
 
+/** A passage of a source, in seconds. */
+export const SourceSpan = z.object({ assetId: z.string(), start: z.number(), end: z.number() });
+export type SourceSpan = z.infer<typeof SourceSpan>;
+
+/**
+ * Repeated takes (the same line filmed several times), as Claude found them: each take is one or
+ * more passages of the sources, in seconds, so the groups survive the cuts (text.ts). `searched`:
+ * the sources Claude has looked at; `dismissed`: groups the user said are not repeats.
+ */
+export const TakesState = z.object({
+  groups: z.array(z.object({ id: z.string(), note: z.string().optional(), takes: z.array(z.array(SourceSpan).min(1)) })).default([]),
+  searched: z.array(z.string()).default([]), // asset ids
+  dismissed: z.array(z.string()).default([]), // group ids
+});
+export type TakesState = z.infer<typeof TakesState>;
+
 /** Tracks stack bottom → top. The first `video` track is the main track (segments follow its shots). */
 export const Montage = z.object({
   id: z.string(),
@@ -235,6 +251,7 @@ export const Montage = z.object({
   settings: Settings,
   tracks: z.array(Track),
   audio: AudioSettings.default({ targetLufs: -14, voice: "none", duck: "bed", duckDb: -12 }),
+  takes: TakesState.optional(),
 });
 export type Montage = z.infer<typeof Montage>;
 

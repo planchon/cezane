@@ -7,6 +7,7 @@ import { playhead, useApp, useVersionMontage } from "../store";
 import { renderVersion } from "../ui/actions";
 import { openPermissions as openPermissionSettings } from "../ui/Permissions";
 import { VersionPicker } from "../ui/Pickers";
+import { TextPanel } from "./TextPanel";
 import { Resizer, usePanelSize } from "../ui/Resizer";
 import { clock, pendingForClaude, relTime, shortTool, statusChip, statusLabel, timecode } from "../ui/format";
 import { attempt } from "../ui/toast";
@@ -14,7 +15,7 @@ import { attempt } from "../ui/toast";
 export function RightPanel() {
   const { ui, setUi, log } = useApp();
   const waitingPermission = useMemo(() => openPermissions(log).length, [log]);
-  const panel = usePanelSize("right", 300, 240, 480);
+  const panel = usePanelSize("right", 300, 240, 560);
   return (
     <aside className="R" style={{ width: panel.size }}>
       <Resizer edge="left" panel={panel} />
@@ -26,11 +27,14 @@ export function RightPanel() {
         <button className={`tab ${ui.panel === "comments" ? "on" : ""}`} onClick={() => setUi({ panel: "comments" })}>
           Commentaires
         </button>
+        <button className={`tab ${ui.panel === "text" ? "on" : ""}`} onClick={() => setUi({ panel: "text" })} title="Le texte du reel : couper, remettre, choisir les prises">
+          Texte
+        </button>
         <button className={`tab ${ui.panel === "claude" ? "on" : ""}`} onClick={() => setUi({ panel: "claude" })} title={waitingPermission ? "Claude attend une autorisation" : undefined}>
           Claude {waitingPermission > 0 && <span className="alert" />}
         </button>
       </div>
-      {ui.panel === "comments" ? <CommentsPanel /> : ui.panel === "claude" ? <ClaudePanel /> : <PropertiesPanel />}
+      {ui.panel === "comments" ? <CommentsPanel /> : ui.panel === "claude" ? <ClaudePanel /> : ui.panel === "text" ? <TextPanel /> : <PropertiesPanel />}
     </aside>
   );
 }
@@ -269,6 +273,8 @@ const summarize = (tool: string | undefined, input: unknown): string => {
       return `${i.model ?? ""} · ${String(i.prompt ?? "").slice(0, 70)}`;
     case "transcript":
       return i.assetId ?? `${i.start ?? ""}–${i.end ?? ""}`;
+    case "takes":
+      return Array.isArray(i.propose) ? `${i.propose.length} groupe(s) de prises proposé(s)` : "";
     case "import":
       return `${[].concat(i.paths ?? []).length} fichier(s)`;
     case "Bash":

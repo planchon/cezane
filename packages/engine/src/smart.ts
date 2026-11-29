@@ -1,8 +1,6 @@
-import { type Analysis, type CaptionStyle, type CaptionWord, type MediaClip, type Montage, type Op, type Transcript, clipEnd, mainTrack, mergeRanges, montageDuration } from "@cezane/core";
+import { type Analysis, type CaptionStyle, type CaptionWord, type MediaClip, type Montage, type Op, type Transcript, clipEnd, FILLERS, mainTrack, mergeRanges, montageDuration } from "@cezane/core";
 
 type Lookup<T> = (assetId: string) => T | undefined;
-
-const FILLERS = /^(euh+|heu+|hum+|hmm+|um+|uh+|uhm+|erm+|ben|bah)[.,!?…]*$/i;
 
 /** Visible source window of a media clip, in seconds. */
 const srcWindow = (c: MediaClip, fps: number) => [c.srcIn, c.srcIn + (c.duration / fps) * c.speed] as const;

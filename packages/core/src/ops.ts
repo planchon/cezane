@@ -8,9 +8,11 @@ import {
   MediaClip,
   Montage,
   Settings,
+  SourceSpan,
+  TakesState,
   Track,
 } from "./schema";
-import { clipEnd, findClip, findTrack, mapThroughCut, newId } from "./timeline";
+import { clipEnd, findClip, findTrack, mainTrack, mapThroughCut, newId, shortHash } from "./timeline";
 
 export const ClipInput = z.discriminatedUnion("type", [
   MediaClip.extend({ id: z.string().optional() }),
@@ -60,6 +62,19 @@ export const Op = z.discriminatedUnion("op", [
     end: z.number().int(),
   }).describe("remove [start,end) frames from every track and close the gap"),
   z.object({ op: z.literal("insert_gap"), at: z.number().int(), frames: z.number().int().min(1) }),
+  z.object({
+    op: z.literal("insert_range"),
+    at: z.number().int().min(0),
+    assetId: z.string(),
+    srcIn: z.number().min(0),
+    srcOut: z.number(),
+  }).describe("put [srcIn,srcOut) seconds of a source back on the main track at frame `at`, opening the time on every track (the look comes from the neighbouring clip of the same source)"),
+  z.object({ op: z.literal("dismiss_takes"), ids: z.array(z.string()).min(1) }).describe("repeated-take groups the user says are not repeats"),
+  z.object({
+    op: z.literal("set_takes"),
+    groups: z.array(z.object({ note: z.string().optional(), takes: z.array(z.array(SourceSpan).min(1)).min(2) })),
+    searched: z.array(z.string()).optional().describe("asset ids of the sources looked at"),
+  }).describe("the repeated takes Claude found, in source seconds (replaces the previous groups)"),
   z.object({ op: z.literal("set_settings"), set: Settings.partial() }),
   z.object({ op: z.literal("set_audio"), set: AudioPatch }),
 ]);
@@ -163,6 +178,36 @@ function cutRange(m: Montage, s: number, e: number): void {
   if (e <= s) fail(`empty range ${s}-${e}`);
   for (const t of m.tracks) t.clips = t.clips.flatMap((c) => cutClip(c, s, e, m.settings.fps));
 }
+
+/**
+ * Opens `frames` of time at `at` on every track: later clips move right; a media clip running
+ * across `at` is split (its second part moves with what follows), a graphic or captions clip
+ * running across it is lengthened (caption words after `at` move).
+ */
+function openTime(m: Montage, at: number, frames: number): void {
+  const fps = m.settings.fps;
+  for (const t of m.tracks)
+    t.clips = t.clips.flatMap((c): Clip[] => {
+      if (c.start >= at) return [{ ...c, start: c.start + frames }];
+      if (clipEnd(c) <= at) return [c];
+      if (c.type === "media") {
+        const [a, b] = splitClip(c, at, fps);
+        return [a, { ...b, start: b.start + frames }];
+      }
+      if (c.type === "captions") {
+        const off = at - c.start;
+        const words = c.words.map((w) => (w.start >= off ? { ...w, start: w.start + frames, end: w.end + frames } : w));
+        return [{ ...c, duration: c.duration + frames, words }];
+      }
+      return [{ ...c, duration: c.duration + frames }];
+    });
+}
+
+/** Fields of a media clip that belong to one cut of it, not to its look. */
+const CUT_FIELDS = ["id", "start", "duration", "srcIn", "label", "fadeIn", "fadeOut", "transitionIn", "zoom", "canvasRef"] as const;
+
+/** Id of a group of takes, from its passages (stable across edits). */
+export const takesId = (prefix: string, takes: SourceSpan[]) => `${prefix}_${shortHash(takes.map((t) => `${t.assetId}@${t.start.toFixed(1)}`).join("|"))}`;
 
 function trimClip(c: Clip, start: number | undefined, end: number | undefined, fps: number): Clip {
   const ns = start ?? c.start;
@@ -297,6 +342,38 @@ export function applyOps(input: Montage, ops: Op[], opts: { assetIds?: Set<strin
       case "insert_gap": {
         for (const t of m.tracks) for (const c of t.clips) if (c.start >= op.at) c.start += op.frames;
         summary.push(`inserted ${op.frames}f at ${op.at}f`);
+        break;
+      }
+      case "insert_range": {
+        const main = mainTrack(m) ?? fail("no main track");
+        const same = main.clips.filter((c): c is MediaClip => c.type === "media" && c.assetId === op.assetId);
+        const like = same.find((c) => clipEnd(c) === op.at) ?? same.find((c) => c.start === op.at) ?? same[0];
+        const speed = like?.speed ?? 1;
+        const frames = Math.round(((op.srcOut - op.srcIn) / speed) * fps);
+        if (frames < 1) fail(`empty source range ${op.srcIn}-${op.srcOut}s`);
+        if (opts.assetIds && !opts.assetIds.has(op.assetId)) fail(`unknown asset ${op.assetId}`);
+        const look: Record<string, unknown> = like ? { ...like } : {};
+        for (const k of CUT_FIELDS) delete look[k];
+        openTime(m, op.at, frames);
+        const c = MediaClip.parse({ ...look, type: "media", id: newId("c"), assetId: op.assetId, start: op.at, duration: frames, srcIn: op.srcIn, speed });
+        main.clips.push(c);
+        sortClips(main);
+        summary.push(`put back ${op.srcIn.toFixed(2)}–${op.srcOut.toFixed(2)}s of ${op.assetId} at ${op.at}f (${c.id}, ${frames}f)`);
+        break;
+      }
+      case "dismiss_takes": {
+        const st = TakesState.parse(m.takes ?? {});
+        st.dismissed = [...new Set([...st.dismissed, ...op.ids])];
+        m.takes = st;
+        summary.push(`not repeated takes: ${op.ids.join(", ")}`);
+        break;
+      }
+      case "set_takes": {
+        const st = TakesState.parse(m.takes ?? {});
+        st.groups = op.groups.map((g) => ({ id: takesId("tk", g.takes.map((t) => t[0]!)), note: g.note, takes: g.takes }));
+        if (op.searched) st.searched = [...new Set([...st.searched, ...op.searched])];
+        m.takes = st;
+        summary.push(`repeated takes: ${st.groups.length} group(s)`);
         break;
       }
       case "set_settings": {

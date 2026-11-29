@@ -6,6 +6,8 @@ import { useProjects, type View } from "./projects";
 export type { View } from "./projects";
 export type Tool = "select" | "comment";
 export type Selection = { kind: "clip"; id: string } | { kind: "asset"; id: string } | undefined;
+/** A passage of a source to play: from `from` (seconds), up to `to` if given. `n` restarts it when clicked again. */
+export type SourcePreview = { assetId: string; from: number; to?: number; n: number };
 
 export type UI = {
   view: View;
@@ -13,8 +15,9 @@ export type UI = {
   compare: boolean;
   compareId?: string; // B side
   tool: Tool;
-  panel: "comments" | "claude" | "props";
+  panel: "comments" | "claude" | "props" | "text";
   commentId?: string;
+  preview?: SourcePreview; // a rush played in the stage instead of the version (from the Texte panel)
   selection: Selection;
   reveal?: string; // Médias: show this asset's file (its folder opens), then cleared
 };
@@ -39,7 +42,7 @@ export function useApp(): Ctx {
 }
 
 /** What belongs to the reel on screen: forgotten when the tab or the reel changes. */
-const perReel = { versionId: undefined, compare: false, compareId: undefined, commentId: undefined, selection: undefined, tool: "select" } as const;
+const perReel = { versionId: undefined, compare: false, compareId: undefined, commentId: undefined, selection: undefined, tool: "select", preview: undefined } as const;
 
 /**
  * The live state of the active tab's project (only that one streams its full state; the tabs and

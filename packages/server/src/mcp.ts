@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
-import { CAPTION_STYLES, type LookItem, type Op, clipEnd, findClip, newId, OpError, overview, resolveAnchor } from "@cezane/core";
+import { CAPTION_STYLES, type LookItem, type Op, clipEnd, findClip, groupsFromPhrases, newId, OpError, overview, resolveAnchor, takeGroups, takesText, textDoc } from "@cezane/core";
 import { captionsOps, cutSilencesOps, ffmpeg, greenScreenOps, look, timelineWords, transcriptLines } from "@cezane/engine";
 import type { Cezane } from "./app";
 
@@ -29,18 +29,24 @@ Tracks stack bottom→top; refer to them by id or name. Text behind the person: 
  */
 export function mcpHandler(app: Cezane) {
   return async (req: Request): Promise<Response> => {
-    const server = buildServer(app, new URL(req.url).searchParams.get("reel") ?? undefined);
+    const q = new URL(req.url).searchParams;
+    const server = buildServer(app, q.get("reel") ?? undefined, q.get("only")?.split(","));
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     return transport.handleRequest(req);
   };
 }
 
-function buildServer(app: Cezane, reelParam?: string): McpServer {
+/** `only`: expose just these tools (a narrow session, fewer tool definitions in Claude's context). */
+function buildServer(app: Cezane, reelParam?: string, only?: string[]): McpServer {
   const s = app.store;
   const reelId = reelParam && s.project.montages.some((m) => m.id === reelParam) ? reelParam : s.activeId;
   const reel = () => s.reel(reelId);
   const server = new McpServer({ name: "cezane", version: "0.1.0" });
+  if (only) {
+    const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown;
+    (server as unknown as { registerTool: (...a: unknown[]) => unknown }).registerTool = (name, ...rest) => (only.includes(name as string) ? register(name, ...rest) : undefined);
+  }
   const tmp = (name: string) => {
     const d = s.path(".cezane/tmp");
     mkdirSync(d, { recursive: true });
@@ -48,8 +54,49 @@ function buildServer(app: Cezane, reelParam?: string): McpServer {
   };
   const env = () => ({ worker: app.worker, projectDir: s.dir, assets: s.assetMap(), baseUrl: app.baseUrl });
 
-  server.registerTool("overview", { description: "Compact summary: tracks, clips (ids, frames), assets, open comments." }, async () =>
-    text(overview(s.project, reel().montage, s.reelComments(reelId), s.reelVersions(reelId), reel().revision)),
+  const takes = () => {
+    const m = reel().montage;
+    const doc = textDoc(m, s.transcript, s.analysis);
+    return { doc, groups: takeGroups(doc, m.takes) };
+  };
+
+  server.registerTool("overview", { description: "Compact summary: tracks, clips (ids, frames), assets, open comments, repeated takes." }, async () => {
+    const open = takes().groups.filter((g) => g.status === "open" && !g.dismissed).length;
+    const rep = open ? `\n\nRepeated takes: ${open} group(s) not chosen yet (\`takes\`). The user picks them in the Texte panel; don't cut them.` : "";
+    return text(overview(s.project, reel().montage, s.reelComments(reelId), s.reelVersions(reelId), reel().revision) + rep);
+  });
+
+  server.registerTool(
+    "takes",
+    {
+      description:
+        "Repeated takes: the same line filmed several times. Without input: the groups, takes as phrase ranges of the numbered text (P1, P2…). With `groups`: sets ALL the groups (replaces the previous ones); [] means none. The user picks the take to keep in the Texte panel: never cut a take yourself.",
+      inputSchema: {
+        groups: z
+          .array(
+            z.object({
+              takes: z.array(z.string()).min(2).describe('the takes in order, each a phrase or a range: "3", "4-6"'),
+              note: z.string().optional().describe("in French, only when it helps choosing (\"la 1 s'arrête au milieu\")"),
+            }),
+          )
+          .optional(),
+      },
+    },
+    async ({ groups }) => {
+      if (groups) {
+        const { doc } = takes();
+        let found;
+        try {
+          found = groupsFromPhrases(doc, groups);
+        } catch (e) {
+          return fail(String((e as Error).message));
+        }
+        reel().edit([{ op: "set_takes", groups: found, searched: app.takesSearched(reelId) }], "claude", `prises en double : ${found.length} groupe(s)`);
+        app.changed();
+      }
+      const t = takes();
+      return text(groups ? `saved ${t.groups.length} group(s)` : takesText(t.doc, t.groups));
+    },
   );
 
   server.registerTool(

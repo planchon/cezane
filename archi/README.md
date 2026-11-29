@@ -20,6 +20,7 @@ Ce dossier fixe l'architecture avant d'écrire du code.
 | [versions-commentaires.md](versions-commentaires.md) | Révisions, versions, outil commentaire, ancres, cycle de vie, comparaison |
 | [canvas.md](canvas.md) | Le canvas libre de création, la génération, les workflows, le lien avec le montage |
 | [ingestion.md](ingestion.md) | Tout ce qui se calcule une fois à l'import |
+| [texte.md](texte.md) | L'onglet Texte : couper et remettre du texte, choisir parmi les prises en double |
 | [rendu.md](rendu.md) | Le pipeline de rendu et les trois niveaux de cache |
 | [boucle-claude.md](boucle-claude.md) | La boucle avec Claude, les outils MCP, la frugalité en tokens |
 | [autorisations.md](autorisations.md) | Ce que Claude fait sans demander : niveaux, règles Claude Code, « Toujours autoriser » |

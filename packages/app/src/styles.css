@@ -654,3 +654,46 @@ a.btn { text-decoration: none; cursor: default; }
 .su-dlg-body .su-sh { padding: 0; margin-top: 4px; }
 .su-foot { display: flex; align-items: center; justify-content: space-between; padding: 8px 16px 16px; border-top: 1px solid var(--border); }
 
+
+/* ── Texte panel: the reel's text, cut words struck through, repeated takes ── */
+.tx { user-select: none; }
+.tx-note { margin: 8px 16px 0; padding: 6px 8px; border-radius: var(--r-m); background: var(--bg-2); color: var(--text-2); }
+.tx-body { padding: 4px 16px 16px; user-select: text; cursor: text; }
+.tx-head { display: flex; align-items: center; gap: 6px; margin: 12px 0 4px; color: var(--text-2); user-select: none; }
+.tx-head b { font-weight: 550; color: var(--text); }
+.tx-p { margin: 0 0 6px; font-size: 13px; line-height: 22px; color: var(--text); }
+.tx-p .w { border-radius: var(--r-s); }
+.tx-p .w:hover { background: var(--bg-2); }
+.tx-p .w.cut { color: var(--text-3); text-decoration: line-through; text-decoration-color: var(--text-3); }
+.tx-p .w.sel, .tx-p .w::selection { background: var(--b-200); }
+.tx-p .w.now { background: var(--b-300); color: var(--text); }
+.tx-take { position: relative; padding-left: 10px; margin-left: -10px; border-left: 2px solid var(--c-300); }
+.tx-take.resolved { border-left-color: var(--border-2); }
+.tx-tl { display: inline-flex; align-items: center; gap: 3px; height: 16px; margin: 6px 0 2px; padding: 0 5px; border: 0; border-radius: var(--r-s); background: var(--c-100); color: var(--c-600); font: 550 11px/16px var(--ui); user-select: none; cursor: pointer; }
+.tx-take.resolved .tx-tl { background: var(--bg-2); color: var(--text-2); }
+.tx-foot { display: flex; align-items: center; gap: 4px; min-height: 49px; }
+.tx-foot > .c2:only-child { line-height: 16px; }
+
+.tk-list { border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+.tk { margin: 0 8px 4px; padding: 8px; border-radius: var(--r-m); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+.tk.open { border-color: var(--c-300); background: var(--c-100); }
+.tk-q { display: flex; gap: 6px; color: var(--text); }
+.tk-n { width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--c-500); color: #fff; font-size: 10px; font-weight: 550; }
+.tk.resolved .tk-n { background: var(--text-3); }
+.tk-note { color: var(--c-600); }
+.tk-status { display: flex; align-items: center; gap: 6px; padding: 0 16px 8px; color: var(--text-2); }
+.tk-status svg.lucide { color: var(--c-500); }
+.tk-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.tk-chip { height: 24px; min-width: 36px; padding: 0 7px; display: inline-flex; align-items: center; justify-content: center; gap: 3px; border-radius: var(--r-m); border: 1px solid var(--border); background: var(--bg); color: var(--text); font: 550 11px/16px var(--ui); cursor: pointer; }
+.tk-chip:hover { background: var(--bg-2); }
+.tk-chip.cut { color: var(--text-3); text-decoration: line-through; }
+.tk-chip.on { border-color: var(--b-500); box-shadow: inset 0 0 0 1px var(--b-500); color: var(--b-600); }
+.tk-chip.on svg.lucide { color: var(--b-600); }
+.tk-all { margin: 4px 8px 0; }
+.tk-done { display: inline-flex; align-items: center; gap: 4px; height: 24px; }
+
+/* The rush played in the stage from the Texte panel. */
+.src-frame { cursor: pointer; }
+.src-play { position: absolute; left: 8px; bottom: 8px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: rgba(0, 0, 0, 0.5); }
+.src-play svg.lucide { color: #fff; }
+.src-back { margin-left: auto; height: 20px; padding: 0 6px; gap: 2px; }

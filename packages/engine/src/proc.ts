@@ -88,16 +88,36 @@ export async function runOk(cmd: string[], opts: Parameters<typeof run>[1] = {})
 export const FFMPEG = Bun.which("ffmpeg") ?? "/opt/homebrew/bin/ffmpeg";
 export const FFPROBE = Bun.which("ffprobe") ?? "/opt/homebrew/bin/ffprobe";
 
-/** ffmpeg with a progress callback (0..1) computed from `time=` against a known duration. */
-export function ffmpeg(args: string[], opts: { duration?: number; onProgress?: (p: number) => void; signal?: AbortSignal } = {}) {
-  return runOk([FFMPEG, "-hide_banner", "-y", ...args], {
-    signal: opts.signal,
-    onStderr: (s) => {
-      if (!opts.duration || !opts.onProgress) return;
-      const m = /time=(\d+):(\d+):([\d.]+)/.exec(s);
-      if (m) opts.onProgress(Math.min(1, (+m[1]! * 3600 + +m[2]! * 60 + +m[3]!) / opts.duration));
-    },
-  });
+/**
+ * ffmpeg with a progress callback (0..1) computed from `time=` against a known duration. With a
+ * duration, it is also a watchdog: a command that goes far past it is stopped instead of writing
+ * until the disk is full.
+ */
+export async function ffmpeg(args: string[], opts: { duration?: number; onProgress?: (p: number) => void; signal?: AbortSignal } = {}) {
+  const stop = new AbortController();
+  opts.signal?.addEventListener("abort", () => stop.abort());
+  if (opts.signal?.aborted) stop.abort();
+  const limit = opts.duration ? opts.duration * 1.5 + 30 : Infinity;
+  let runaway = 0;
+  try {
+    return await runOk([FFMPEG, "-hide_banner", "-y", ...args], {
+      signal: stop.signal,
+      onStderr: (s) => {
+        if (!opts.duration) return;
+        const m = /time=(\d+):(\d+):([\d.]+)/.exec(s);
+        if (!m) return;
+        const t = +m[1]! * 3600 + +m[2]! * 60 + +m[3]!;
+        if (t > limit && !runaway) {
+          runaway = t;
+          stop.abort();
+        }
+        opts.onProgress?.(Math.min(1, t / opts.duration));
+      },
+    });
+  } catch (e) {
+    if (runaway) throw new Error(`ffmpeg stopped: it produced ${Math.round(runaway)} s for an expected ${Math.round(opts.duration!)} s`);
+    throw e;
+  }
 }
 
 export async function sha256File(path: string): Promise<string> {

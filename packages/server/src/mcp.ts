@@ -1,11 +1,12 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
-import { CAPTION_STYLES, type LookItem, type Op, clipEnd, findClip, groupsFromPhrases, newId, OpError, overview, resolveAnchor, takeGroups, takesText, textDoc } from "@cezane/core";
+import { type Asset, assetLine, CAPTION_STYLES, captionFixOps, findWordFixes, mergeWordFixes, type WordFixMatch, type LookItem, type Op, clipEnd, findClip, groupsFromPhrases, newId, OpError, previewFile, resolveAnchor, takeGroups, takesText, textDoc } from "@cezane/core";
 import { captionsOps, cutSilencesOps, ffmpeg, greenScreenOps, look, timelineWords, transcriptLines } from "@cezane/engine";
 import type { Cezane } from "./app";
+import { editMemory, memoryPath, readMemory } from "./memory";
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
@@ -54,17 +55,59 @@ function buildServer(app: Cezane, reelParam?: string, only?: string[]): McpServe
   };
   const env = () => ({ worker: app.worker, projectDir: s.dir, assets: s.assetMap(), baseUrl: app.baseUrl });
 
+  // Tools that only read are marked so: Claude Code runs them in parallel (a `look` no longer waits behind a generation).
+  const readOnly = { readOnlyHint: true } as const;
+  /** The assets of the main track (what the transcript and the silences come from). */
+  const mainAssets = () => [...new Set((reel().montage.tracks.find((t) => t.role === "main") ?? reel().montage.tracks.find((t) => t.kind === "video"))?.clips.flatMap((c) => (c.type === "media" ? [c.assetId] : [])) ?? [])];
+  /** Waits for a derived file of these assets while they are being imported (the transcript comes before the image). */
+  const waitFor = async (ids: string[], need: (a: Asset) => boolean) => {
+    for (const id of ids) await app.waitDerived(id, need);
+  };
+
   const takes = () => {
     const m = reel().montage;
     const doc = textDoc(m, s.transcript, s.analysis);
     return { doc, groups: takeGroups(doc, m.takes) };
   };
 
-  server.registerTool("overview", { description: "Compact summary: tracks, clips (ids, frames), assets, open comments, repeated takes." }, async () => {
-    const open = takes().groups.filter((g) => g.status === "open" && !g.dismissed).length;
-    const rep = open ? `\n\nRepeated takes: ${open} group(s) not chosen yet (\`takes\`). The user picks them in the Texte panel; don't cut them.` : "";
-    return text(overview(s.project, reel().montage, s.reelComments(reelId), s.reelVersions(reelId), reel().revision) + rep);
+  server.registerTool("overview", { description: "Compact summary: tracks, clips (ids, frames), assets, last export, repeated takes, what the user changed since your last message.", annotations: readOnly }, async () => {
+    const changes = app.userChanges(reelId);
+    return text(app.projectSummary(reelId) + (changes.length ? `\n\nChanged by the user since your last message:\n${changes.join("\n")}` : ""));
   });
+
+  server.registerTool(
+    "clips",
+    {
+      description: "Clips in full by id: every field, graphic props uncut, and their track. Read a clip before changing what the summary does not show.",
+      inputSchema: { ids: z.array(z.string()).min(1).max(30) },
+      annotations: readOnly,
+    },
+    async ({ ids }) => {
+      const m = reel().montage;
+      const out = ids.map((id) => {
+        const t = m.tracks.find((x) => x.clips.some((c) => c.id === id));
+        const c = t?.clips.find((x) => x.id === id);
+        return c ? `${t!.id} "${t!.name}": ${JSON.stringify(c)}` : `${id}: no such clip`;
+      });
+      return text(out.join("\n"));
+    },
+  );
+
+  server.registerTool(
+    "assets",
+    {
+      description: "Every asset of the project (rushes, captures, generated files), with whether the montage uses it. kind and query (in the name) narrow the list.",
+      inputSchema: { kind: z.enum(["video", "image", "audio"]).optional(), query: z.string().optional() },
+      annotations: readOnly,
+    },
+    async ({ kind, query }) => {
+      const json = JSON.stringify(reel().montage.tracks);
+      const q = query?.toLowerCase();
+      const list = s.project.assets.filter((a) => (!kind || a.kind === kind) && (!q || a.name.toLowerCase().includes(q) || a.file.toLowerCase().includes(q)));
+      if (!list.length) return text("(no asset)");
+      return text(list.map((a) => `${assetLine(a)} ${a.file}${json.includes(`"${a.id}"`) ? " · in the montage" : ""}`).join("\n"));
+    },
+  );
 
   server.registerTool(
     "takes",
@@ -100,12 +143,46 @@ function buildServer(app: Cezane, reelParam?: string, only?: string[]): McpServe
   );
 
   server.registerTool(
+    "fix_words",
+    {
+      description:
+        "Fix words the transcription misheard (\"aile\" → \"reel\") at the source: the rush's transcript is corrected in the project, so the Texte tab, `transcript` and captions made again keep it; the montage's captions are updated now. Never rewrite caption words for that. find/replace: a word, or the same number of words in a row; frames: only what is said in that range of the montage.",
+      inputSchema: {
+        fixes: z.array(z.object({ find: z.string(), replace: z.string(), frames: z.tuple([z.number().int(), z.number().int()]).optional() })).min(1),
+      },
+    },
+    async ({ fixes }) => {
+      const m = reel().montage;
+      const doc = textDoc(m, s.transcript, s.analysis);
+      const matches: WordFixMatch[] = [];
+      try {
+        for (const f of fixes) matches.push(...findWordFixes(doc, f.find, f.replace, f.frames));
+      } catch (e) {
+        return fail(e instanceof Error ? e.message : String(e));
+      }
+      if (!matches.length) return fail("not found in the reel's text");
+      for (const id of new Set(matches.map((x) => x.assetId))) {
+        const a = s.asset(id);
+        if (a) a.wordFixes = mergeWordFixes(a.wordFixes, matches.filter((x) => x.assetId === id).map((x) => x.fix));
+      }
+      s.saveProject();
+      const ops = captionFixOps(m, matches);
+      const r = ops.length ? reel().edit(ops, "claude", `corrections : ${fixes.map((f) => `${f.find} → ${f.replace}`).join(", ")}`) : undefined;
+      app.changed();
+      const where = matches.map((x) => (x.frame !== undefined ? `f${x.frame}` : "cut text")).join(", ");
+      return text(`${matches.length} word(s) fixed in the transcript (${where})${r ? `; captions updated (rev ${r.revision})` : ""}`);
+    },
+  );
+
+  server.registerTool(
     "transcript",
     {
       description: "Timestamped transcript. With assetId: the source (seconds). Without: the montage main track in timeline frames, optionally limited to [from,to).",
       inputSchema: { assetId: z.string().optional(), from: z.number().int().optional(), to: z.number().int().optional() },
+      annotations: readOnly,
     },
     async ({ assetId, from, to }) => {
+      await waitFor(assetId ? [assetId] : mainAssets(), (a) => Boolean(a.derived.transcript));
       if (assetId) {
         const t = s.transcript(assetId);
         return t ? text(`lang=${t.language}\n${transcriptLines(t.words, "s")}`) : fail("no transcript for this asset");
@@ -123,13 +200,17 @@ function buildServer(app: Cezane, reelParam?: string, only?: string[]): McpServe
       inputSchema: {
         frames: z.array(z.number().int()).min(1).max(9),
         region: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }).optional(),
-        compare: z.string().optional().describe("'previous' or a version id like 'v2'"),
+        compare: z.string().optional().describe("'previous', or a revision number"),
       },
+      annotations: readOnly,
     },
     async ({ frames, region, compare }) => {
       const m = reel().montage;
       let other = undefined;
-      if (compare) other = compare === "previous" ? reel().montageAt(reel().revision - 1) : s.versionMontage(compare);
+      if (compare) other = compare === "previous" ? reel().montageAt(reel().revision - 1) : Number.isFinite(Number(compare)) ? reel().montageAt(Number(compare)) : undefined;
+      // The image of a video still being imported: wait for its proxy (the rest of the import goes on).
+      const shown = [...new Set([m, other].flatMap((x) => x?.tracks.flatMap((t) => t.clips.flatMap((c) => (c.type === "media" ? [c.assetId] : []))) ?? []))];
+      await waitFor(shown, (a) => a.kind !== "video" || Boolean(previewFile(a)));
       const items: LookItem[] = frames.flatMap((f) =>
         other
           ? [
@@ -139,8 +220,9 @@ function buildServer(app: Cezane, reelParam?: string, only?: string[]): McpServe
           : [{ label: `f${f}`, frame: f, region }],
       );
       const out = tmp(`look-${newId("l")}.jpg`);
-      await app.ensureCutouts(undefined, m);
-      await app.ensureGrades(undefined, m);
+      // Only the frames shown are cut out (when the montage's passages are not ready): no waiting for a whole rush.
+      await app.ensureCutoutsAt(m, frames);
+      if (other) await app.ensureCutoutsAt(other, frames);
       await look(m, env(), items, out, other ? 2 : undefined);
       const small = out.replace(/\.jpg$/, ".s.jpg");
       await ffmpeg(["-i", out, "-vf", "scale='min(720,iw)':-2", "-q:v", "5", small]);
@@ -150,54 +232,11 @@ function buildServer(app: Cezane, reelParam?: string, only?: string[]): McpServe
 
   server.registerTool(
     "comment_context",
-    { description: "Everything needed to handle review comments in one call: text, thread, where they point now, clip, transcript around, and the user's snapshots (one image).", inputSchema: { ids: z.array(z.string()).min(1) } },
+    { description: "Everything needed to handle review comments in one call: text, where they point now, clips, transcript around, and the user's snapshots (one image).", inputSchema: { ids: z.array(z.string()).min(1) }, annotations: readOnly },
     async ({ ids }) => {
-      const lines: string[] = [];
-      const snaps: { path: string; region?: { x: number; y: number; w: number; h: number }; pin?: { x: number; y: number } }[] = [];
-      const fps = reel().montage.settings.fps;
-      for (const id of ids) {
-        const c = app.comment(id, reelId);
-        if (c.status === "sent") c.status = "in_progress";
-        lines.push(`## ${c.id} #${c.n} [${c.status}]`);
-        for (const m of c.thread) lines.push(`${m.author}: ${m.text}`);
-        const a = c.anchor;
-        if (a.kind === "montage") {
-          const r = resolveAnchor(a, reel().montage);
-          lines.push(`made on ${a.versionId} at f${a.frame}${a.frameEnd ? `-${a.frameEnd}` : ""}; now at f${r.frame}${r.frameEnd ? `-${r.frameEnd}` : ""} (${r.status})`);
-          if (a.region) lines.push(`zone x=${a.region.x.toFixed(2)} y=${a.region.y.toFixed(2)} w=${a.region.w.toFixed(2)} h=${a.region.h.toFixed(2)} (normalized)`);
-          if (a.pin) lines.push(`pin x=${a.pin.x.toFixed(2)} y=${a.pin.y.toFixed(2)}`);
-          const hits = reel().montage.tracks.flatMap((t) => t.clips.filter((cl) => r.frame >= cl.start && r.frame < clipEnd(cl)).map((cl) => `${cl.id}@${t.name}`));
-          if (hits.length) lines.push(`clips there: ${hits.join(", ")}`);
-          const from = r.frame - 3 * fps;
-          const to = (r.frameEnd ?? r.frame) + 3 * fps;
-          const words = timelineWords(reel().montage, s.transcript).filter((w) => w.end > from && w.start < to);
-          if (words.length) lines.push(`speech: ${transcriptLines(words, "f", fps)}`);
-        } else {
-          lines.push(`canvas ${a.canvasId}${a.shapeId ? ` shape ${a.shapeId}` : ""}`);
-        }
-        if (c.snapshot && existsSync(s.path(c.snapshot))) snaps.push({ path: s.path(c.snapshot), region: a.region, pin: a.pin });
-      }
-      s.saveComments();
-      app.changed();
-      const content: Content[] = [{ type: "text", text: lines.join("\n") }];
-      if (snaps.length) {
-        // The user's snapshots side by side, zone outlined in red.
-        const out = tmp(`ctx-${newId("x")}.jpg`);
-        const inputs = snaps.slice(0, 4).flatMap((x) => ["-i", x.path]);
-        const chains = snaps.slice(0, 4).map((x, i) => {
-          const box = x.region
-            ? `,drawbox=x=iw*${x.region.x}:y=ih*${x.region.y}:w=iw*${x.region.w}:h=ih*${x.region.h}:color=red@0.9:t=6`
-            : x.pin
-              ? `,drawbox=x=iw*${x.pin.x}-18:y=ih*${x.pin.y}-18:w=36:h=36:color=red@0.9:t=8`
-              : "";
-          return `[${i}:v]scale=-2:640${box}[s${i}]`;
-        });
-        const n = Math.min(4, snaps.length);
-        const stack = n > 1 ? `;${Array.from({ length: n }, (_, i) => `[s${i}]`).join("")}hstack=inputs=${n}[o]` : "";
-        await ffmpeg([...inputs, "-filter_complex", `${chains.join(";")}${stack}`, "-map", n > 1 ? "[o]" : "[s0]", "-frames:v", "1", "-q:v", "5", out]);
-        content.push(await imageContent(out));
-        content.push({ type: "text", text: `image: snapshots in order ${snaps.length > 4 ? "(first 4)" : ""}` });
-      }
+      const d = await commentDossier(app, reelId, ids);
+      const content: Content[] = [{ type: "text", text: d.text }];
+      if (d.image) content.push({ type: "image", data: d.image, mimeType: "image/jpeg" }, { type: "text", text: d.imageNote ?? "" });
       return { content };
     },
   );
@@ -223,6 +262,7 @@ function buildServer(app: Cezane, reelParam?: string, only?: string[]): McpServe
       inputSchema: { minSilence: z.number().optional().describe("seconds, default 0.4"), padding: z.number().optional().describe("seconds kept around speech, default 0.1"), fillers: z.boolean().optional(), clipIds: z.array(z.string()).optional() },
     },
     async (o) => {
+      await waitFor(mainAssets(), (a) => Boolean(a.derived.analysis && (!a.hasAudio || a.derived.transcript)));
       const { ops, removedFrames } = cutSilencesOps(reel().montage, s.analysis, s.transcript, o);
       if (!ops.length) return text("nothing to cut");
       const r = reel().edit(ops, "claude", `silences coupés (${(removedFrames / reel().montage.settings.fps).toFixed(1)} s)`);
@@ -245,6 +285,7 @@ function buildServer(app: Cezane, reelParam?: string, only?: string[]): McpServe
       },
     },
     async (o) => {
+      await waitFor(mainAssets(), (a) => Boolean(a.derived.transcript));
       const { ops, words } = captionsOps(reel().montage, s.transcript, o);
       if (!words) return fail("no transcribed speech on the main track");
       const r = reel().edit(ops, "claude", `sous-titres ${o.style ?? "clean"}`);
@@ -296,7 +337,7 @@ function buildServer(app: Cezane, reelParam?: string, only?: string[]): McpServe
     },
   );
 
-  server.registerTool("graphics", { description: "Catalog of motion-design components usable in graphic clips, with their props." }, async () => {
+  server.registerTool("graphics", { description: "Catalog of motion-design components usable in graphic clips, with their props.", annotations: readOnly }, async () => {
     const { graphicInfos } = (await import("@cezane/remotion/src/catalog.ts")) as { graphicInfos: () => { name: string; description: string; props: Record<string, string>; defaultDuration: number }[] };
     return text(graphicInfos().map((g) => `${g.name} (${g.defaultDuration}f): ${g.description}\n  props: ${Object.entries(g.props).map(([k, v]) => `${k}: ${v}`).join("; ")}`).join("\n"));
   });
@@ -397,21 +438,44 @@ function buildServer(app: Cezane, reelParam?: string, only?: string[]): McpServe
     },
   );
 
-  server.registerTool("render", { description: "Render a new version now (normally the server does it when you finish).", inputSchema: { summary: z.string() } }, async ({ summary }) => {
-    const v = app.renderVersion("claude", summary, [], reelId);
-    return text(`rendering V${v.n} (${v.id})`);
-  });
+  server.registerTool(
+    "render",
+    { description: "Export the montage to Exports/ in full resolution (slow). Only when the user asks for an export: they watch the montage live, nothing needs rendering.", inputSchema: { summary: z.string().optional() } },
+    async () => {
+      const e = app.exportReel(reelId);
+      return text(`exporting revision ${e.revision} to Exports/`);
+    },
+  );
 
   server.registerTool(
-    "reply",
-    { description: "Reply to a comment thread; status 'fixed' marks it fixed (the user validates), 'in_progress' to ask a question.", inputSchema: { commentId: z.string(), text: z.string(), status: z.enum(["fixed", "in_progress"]).default("fixed") } },
-    async ({ commentId, text: t, status }) => {
+    "resolve",
+    {
+      description: "Close a comment you handled, with a one-line note of what you changed (the user never answers it). done:false sends it back to the user with the reason (refused, impossible).",
+      inputSchema: { commentId: z.string(), note: z.string(), done: z.boolean().default(true) },
+    },
+    async ({ commentId, note, done }) => {
       const c = app.comment(commentId, reelId);
-      c.thread.push({ author: "claude", text: t, at: new Date().toISOString() });
-      c.status = status;
+      c.note = note;
+      c.status = done ? "done" : "draft";
+      c.doneAt = done ? reel().revision : undefined;
       s.saveComments();
       app.changed();
-      return text(`${c.id} → ${status}`);
+      return text(`#${c.n} ${done ? "done" : "back to the user"}`);
+    },
+  );
+
+  server.registerTool(
+    "memory",
+    {
+      description:
+        "Your lasting memory, two Markdown files given to you in the system prompt of every session. scope global: the user's taste for all their videos; project: this project (audience, people, brand, tone, choices). add: short bullets; remove: the lines that contain these texts (outdated, or merged into a new bullet). Without add/remove: the file.",
+      inputSchema: { scope: z.enum(["project", "global"]), add: z.array(z.string()).optional(), remove: z.array(z.string()).optional() },
+    },
+    async ({ scope, add, remove }) => {
+      const path = memoryPath(scope, s.dir);
+      if (!add?.length && !remove?.length) return text(readMemory(path) || "(empty)");
+      const r = editMemory(path, scope, { add, remove }, s.project.name);
+      return text(`saved (${scope})${r.removed ? `, ${r.removed} line(s) removed` : ""}${r.long ? ". The memory is long: merge or remove outdated lines." : ""}`);
     },
   );
 
@@ -426,4 +490,66 @@ function buildServer(app: Cezane, reelParam?: string, only?: string[]): McpServe
 
   void findClip;
   return server;
+}
+
+/**
+ * The dossier of some review comments: text, where they point now, clips there, transcript around,
+ * and the comment snapshots side by side (one jpeg, base64). Used by the `comment_context` tool and
+ * by the message of a comment send.
+ */
+export async function commentDossier(app: Cezane, reelId: string, ids: string[]): Promise<{ text: string; image?: string; imageNote?: string }> {
+  const s = app.store;
+  const reel = () => s.reel(reelId);
+  const lines: string[] = [];
+  const snaps: { path: string; region?: { x: number; y: number; w: number; h: number }; pin?: { x: number; y: number } }[] = [];
+  const m = reel().montage;
+  const fps = m.settings.fps;
+  for (const id of ids) {
+    const c = app.comment(id, reelId);
+    lines.push(`## ${c.id} #${c.n}`, `user: ${c.text}`);
+    if (c.note && c.status !== "done") lines.push(`sent back last time with your note: ${c.note}`);
+    const a = c.anchor;
+    if (a.kind === "montage") {
+      const r = resolveAnchor(a, m);
+      lines.push(`made at revision ${a.revision ?? "?"} on f${a.frame}${a.frameEnd ? `-${a.frameEnd}` : ""}; now at f${r.frame}${r.frameEnd ? `-${r.frameEnd}` : ""} (${r.status})`);
+      if (a.region) lines.push(`zone x=${a.region.x.toFixed(2)} y=${a.region.y.toFixed(2)} w=${a.region.w.toFixed(2)} h=${a.region.h.toFixed(2)} (normalized)`);
+      if (a.pin) lines.push(`pin x=${a.pin.x.toFixed(2)} y=${a.pin.y.toFixed(2)}`);
+      const hits = m.tracks.flatMap((t) => t.clips.filter((cl) => r.frame >= cl.start && r.frame < clipEnd(cl)).map((cl) => `${cl.id}@${t.name}`));
+      if (hits.length) lines.push(`clips there: ${hits.join(", ")}`);
+      const from = r.frame - 3 * fps;
+      const to = (r.frameEnd ?? r.frame) + 3 * fps;
+      const words = timelineWords(m, s.transcript).filter((w) => w.end > from && w.start < to);
+      if (words.length) lines.push(`speech: ${transcriptLines(words, "f", fps)}`);
+    } else {
+      lines.push(`canvas ${a.canvasId}${a.shapeId ? ` shape ${a.shapeId}` : ""}`);
+    }
+    if (c.snapshot && existsSync(s.path(c.snapshot))) snaps.push({ path: s.path(c.snapshot), region: a.region, pin: a.pin });
+  }
+  if (!snaps.length) return { text: lines.join("\n") };
+  // The snapshots side by side, zone outlined in red.
+  const dir = s.path(".cezane/tmp");
+  mkdirSync(dir, { recursive: true });
+  const out = join(dir, `ctx-${newId("x")}.jpg`);
+  const inputs = snaps.slice(0, 4).flatMap((x) => ["-i", x.path]);
+  const chains = snaps.slice(0, 4).map((x, i) => {
+    const box = x.region
+      ? `,drawbox=x=iw*${x.region.x}:y=ih*${x.region.y}:w=iw*${x.region.w}:h=ih*${x.region.h}:color=red@0.9:t=6`
+      : x.pin
+        ? `,drawbox=x=iw*${x.pin.x}-18:y=ih*${x.pin.y}-18:w=36:h=36:color=red@0.9:t=8`
+        : "";
+    return `[${i}:v]scale=-2:640${box}[s${i}]`;
+  });
+  const n = Math.min(4, snaps.length);
+  const stack = n > 1 ? `;${Array.from({ length: n }, (_, i) => `[s${i}]`).join("")}hstack=inputs=${n}[o]` : "";
+  // An unreadable snapshot costs the image, never the dossier's text.
+  try {
+    await ffmpeg([...inputs, "-filter_complex", `${chains.join(";")}${stack}`, "-map", n > 1 ? "[o]" : "[s0]", "-frames:v", "1", "-q:v", "5", out]);
+    const image = Buffer.from(await Bun.file(out).arrayBuffer()).toString("base64");
+    return { text: lines.join("\n"), image, imageNote: `image: snapshots in order ${snaps.length > 4 ? "(first 4)" : ""}` };
+  } catch (e) {
+    console.error(`[claude] dossier image: ${e instanceof Error ? e.message : e}`);
+    return { text: lines.join("\n") };
+  } finally {
+    rmSync(out, { force: true });
+  }
 }

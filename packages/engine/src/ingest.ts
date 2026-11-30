@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import type { Analysis, Asset, Derived, Transcript } from "@cezane/core";
 import { cacheDir, ffmpeg, FFMPEG, MODELS_DIR, run, runOk } from "./proc";
@@ -9,102 +9,197 @@ export const WHISPER = Bun.which("whisper-cli") ?? "/opt/homebrew/bin/whisper-cl
 export const WHISPER_MODEL_FILE = "ggml-large-v3-turbo-q5_0.bin";
 export const WHISPER_MODEL = join(MODELS_DIR, WHISPER_MODEL_FILE);
 
-/** Long side cap of normalized videos: room to zoom into a 1080x1920 frame. */
+/** Long side cap of the full-resolution copy: room to zoom into a 1080x1920 frame. */
 const MAX_LONG_SIDE = 2560;
+/** Long side of the proxy, the copy everything works on (player, look, cutout): 540x960 for a vertical video. */
+export const PROXY_LONG_SIDE = 960;
 
-type Step = { name: keyof Derived | "transcript"; weight: number };
+/** One transcription at a time across the server: whisper takes the GPU and a lot of memory. */
+let whisperQueue: Promise<unknown> = Promise.resolve();
+function oneWhisperAtATime<T>(f: () => Promise<T>): Promise<T> {
+  const run = whisperQueue.then(f, f);
+  whisperQueue = run.catch(() => undefined);
+  return run;
+}
+
+/** ffmpeg arguments of an H.264 copy: constant 30 fps, rotation applied, keyframe every 0.5 s. */
+function h264Copy(sourcePath: string, scale: string, bitrate: string, out: string): string[] {
+  // Decoded on the Mac's media engine (HEVC from iPhones and drones is costly in software);
+  // ffmpeg falls back to software decoding when the format is not supported there.
+  return ["-hwaccel", "videotoolbox", "-i", sourcePath, "-map", "0:v:0", "-vf", `${scale},fps=30,format=yuv420p`, "-c:v", "h264_videotoolbox", "-b:v", bitrate, "-g", "15", "-an", "-movflags", "+faststart", out];
+}
+
+const scaleTo = (w: number, h: number, longSide: number) =>
+  Math.max(w, h) > longSide ? (w >= h ? `scale=${longSide}:-2` : `scale=-2:${longSide}`) : "scale=trunc(iw/2)*2:trunc(ih/2)*2";
+
+export type IngestOptions = {
+  transcribe?: boolean;
+  /** Each derived file as soon as it exists (the asset stays "ingesting" until the end). */
+  onDerived?: (patch: Partial<Asset>) => void;
+};
 
 /**
  * Computes everything that only depends on the source file, once, in the global cache.
  * Each step is skipped when its output already exists (same file in two projects = done once).
+ *
+ * Two branches run side by side: the image (proxy, thumbnails, scene changes) on the video engine,
+ * the sound (wav, silences, waveform, transcript) on the CPU and the GPU. Each result is published
+ * through `onDerived` as soon as it exists. The full-resolution copy is not made here: see `ensureFullRes`.
  */
 export async function ingest(
   asset: Asset,
   sourcePath: string,
   info: Probe,
   onProgress: (p: number, label: string) => void,
-  opts: { transcribe?: boolean } = {},
+  opts: IngestOptions = {},
 ): Promise<Partial<Asset>> {
   const dir = cacheDir(asset.hash);
-  const derived: Derived = {};
+  const derived: Derived = { ...asset.derived };
   const out = (f: string) => join(dir, f);
   const have = (f: string) => existsSync(out(f));
-  const steps: Step[] = [];
-  let done = 0;
-  const total = () => steps.reduce((s, x) => s + x.weight, 0) || 1;
-  const progress = (label: string, p = 0) => onProgress(Math.min(0.99, (done + p) / total()), label);
+  const publish = (d: Partial<Derived>, extra: Partial<Asset> = {}) => {
+    Object.assign(derived, d);
+    opts.onDerived?.({ ...extra, derived: { ...derived } });
+  };
 
   if (asset.kind === "image") {
-    steps.push({ name: "normalized", weight: 1 });
     if (!have("image.png")) await ffmpeg(["-i", sourcePath, "-frames:v", "1", "-vf", `scale='min(${MAX_LONG_SIDE},iw)':-2`, out("image.png")]);
     if (!have("poster.jpg")) await ffmpeg(["-i", out("image.png"), "-vf", "scale=-2:480", "-q:v", "4", out("poster.jpg")]);
-    return { derived: { normalized: "image.png", poster: "poster.jpg" }, status: "ready" };
+    return { derived: { ...derived, normalized: "image.png", poster: "poster.jpg" }, status: "ready" };
   }
 
   let duration = info.duration ?? 0;
   const patch: Partial<Asset> = {};
-  if (asset.kind === "video") steps.push({ name: "normalized", weight: 3 }, { name: "thumbs", weight: 0.5 });
-  if (info.hasAudio) steps.push({ name: "audio", weight: 0.5 }, { name: "analysis", weight: 0.5 }, { name: "waveform", weight: 0.2 });
   const transcribe = info.hasAudio && (opts.transcribe ?? asset.kind === "video");
-  if (transcribe) steps.push({ name: "transcript", weight: 2 });
+  // Progress: the share of each branch, and what each one is doing now.
+  const weights = { image: asset.kind === "video" ? 2 : 0, sound: info.hasAudio ? 1 + (transcribe ? 2 : 0) : 0 };
+  const done = { image: 0, sound: 0 };
+  const label = { image: "", sound: "" };
+  const report = () => {
+    const total = weights.image + weights.sound || 1;
+    const p = (done.image * weights.image + done.sound * weights.sound) / total;
+    onProgress(Math.min(0.99, p), [label.image, label.sound].filter(Boolean).join(" + ") || "import");
+  };
+  const step = (branch: keyof typeof done, name: string, p?: number) => {
+    label[branch] = name;
+    if (p !== undefined) done[branch] = p;
+    report();
+  };
 
-  if (asset.kind === "video") {
-    progress("normalisation");
-    if (!have("normalized.mp4")) {
+  // Scene changes come from the image, silences and loudness from the sound: one analysis.json.
+  let scenes: number[] | undefined;
+  let soundAnalysis: Omit<Analysis, "scenes"> | undefined;
+  const writeAnalysis = async () => {
+    if (!soundAnalysis && info.hasAudio) return;
+    await Bun.write(out("analysis.json"), JSON.stringify({ silences: [], ...soundAnalysis, scenes: scenes ?? [] } satisfies Analysis));
+    publish({ analysis: "analysis.json" });
+  };
+  const analysisDone = (() => {
+    if (!have("analysis.json")) return false;
+    try {
+      const a = JSON.parse(readFileSync(out("analysis.json"), "utf8")) as Partial<Analysis> & { v?: number };
+      return Array.isArray(a.scenes) && (asset.kind !== "video" || a.v === 2);
+    } catch {
+      return false;
+    }
+  })();
+
+  const image = async () => {
+    if (asset.kind !== "video") return;
+    step("image", "proxy", 0);
+    if (!have("proxy.mp4")) {
       const w = info.width ?? 1920;
       const h = info.height ?? 1080;
-      const scale = Math.max(w, h) > MAX_LONG_SIDE ? (w >= h ? `scale=${MAX_LONG_SIDE}:-2` : `scale=-2:${MAX_LONG_SIDE}`) : "scale=trunc(iw/2)*2:trunc(ih/2)*2";
-      // H.264 (Remotion cannot decode HEVC headless), constant 30 fps, rotation applied, keyframe every 0.5 s.
-      await ffmpeg(
-        ["-i", sourcePath, "-map", "0:v:0", "-vf", `${scale},fps=30,format=yuv420p`, "-c:v", "h264_videotoolbox", "-b:v", "14M", "-g", "15", "-an", "-movflags", "+faststart", out("normalized.tmp.mp4")],
-        { duration, onProgress: (p) => progress("normalisation", p * 3) },
-      );
-      await Bun.write(out("normalized.mp4"), Bun.file(out("normalized.tmp.mp4")));
-      await Bun.$`rm -f ${out("normalized.tmp.mp4")}`.quiet();
+      await ffmpeg(h264Copy(sourcePath, scaleTo(w, h, PROXY_LONG_SIDE), "4M", out("proxy.tmp.mp4")), { duration, onProgress: (p) => step("image", "proxy", p * 0.7) });
+      renameSync(out("proxy.tmp.mp4"), out("proxy.mp4"));
     }
-    derived.normalized = "normalized.mp4";
-    // Screencasts (WebM) carry no duration in their container: read it from the normalized file.
+    // Screencasts (WebM) carry no duration in their container: read it from the proxy.
     if (!info.duration) {
-      duration = (await probe(out("normalized.mp4"))).duration ?? 0;
+      duration = (await probe(out("proxy.mp4"))).duration ?? 0;
       patch.duration = duration;
     }
-    done += 3;
-    progress("vignettes");
+    publish({ proxy: "proxy.mp4" }, patch);
+    step("image", "vignettes", 0.7);
     if (!have("thumbs.jpg")) {
       const fps = Math.max(0.01, 10 / Math.max(duration, 1));
-      await ffmpeg(["-i", out("normalized.mp4"), "-vf", `fps=${fps},scale=-2:160,tile=10x1`, "-frames:v", "1", "-q:v", "5", out("thumbs.jpg")]);
+      await ffmpeg(["-i", out("proxy.mp4"), "-vf", `fps=${fps},scale=-2:160,tile=10x1`, "-frames:v", "1", "-q:v", "5", out("thumbs.jpg")]);
     }
-    if (!have("poster.jpg")) await ffmpeg(["-ss", String(Math.min(1, duration / 3)), "-i", out("normalized.mp4"), "-frames:v", "1", "-vf", "scale=-2:480", "-q:v", "4", out("poster.jpg")]);
-    derived.thumbs = "thumbs.jpg";
-    derived.poster = "poster.jpg";
-    done += 0.5;
-  }
+    if (!have("poster.jpg")) await ffmpeg(["-ss", String(Math.min(1, duration / 3)), "-i", out("proxy.mp4"), "-frames:v", "1", "-vf", "scale=-2:480", "-q:v", "4", out("poster.jpg")]);
+    publish({ thumbs: "thumbs.jpg", poster: "poster.jpg" });
+    step("image", "plans", 0.85);
+    if (!analysisDone) {
+      scenes = await analyzeScenes(out("proxy.mp4"));
+      await writeAnalysis();
+    }
+    step("image", "", 1);
+  };
 
-  if (info.hasAudio) {
-    progress("audio");
-    if (!have("audio.wav")) await ffmpeg(["-i", sourcePath, "-vn", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", out("audio.wav")], { duration });
-    derived.audio = "audio.wav";
-    done += 0.5;
-    progress("analyse");
-    if (!have("analysis.json")) await Bun.write(out("analysis.json"), JSON.stringify(await analyze(out("audio.wav"), asset.kind === "video" ? out("normalized.mp4") : undefined)));
-    derived.analysis = "analysis.json";
-    done += 0.5;
+  const sound = async () => {
+    if (!info.hasAudio) {
+      if (!analysisDone && asset.kind !== "video") await writeAnalysis();
+      return;
+    }
+    step("sound", "audio", 0);
+    if (!have("audio.wav")) {
+      await ffmpeg(["-i", sourcePath, "-vn", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", out("audio.tmp.wav")], { duration });
+      renameSync(out("audio.tmp.wav"), out("audio.wav"));
+    }
+    publish({ audio: "audio.wav" });
+    step("sound", "analyse", 0.15);
+    if (!analysisDone) {
+      soundAnalysis = await analyzeAudio(out("audio.wav"));
+      if (asset.kind !== "video" || scenes) await writeAnalysis();
+      else {
+        // The silences are what the first cut needs: published now, the scene changes follow.
+        await Bun.write(out("analysis.json"), JSON.stringify({ ...soundAnalysis, scenes: [] } satisfies Analysis));
+        publish({ analysis: "analysis.json" });
+      }
+    } else publish({ analysis: "analysis.json" });
     if (!have("waveform.json")) await Bun.write(out("waveform.json"), JSON.stringify(await waveform(out("audio.wav"), duration)));
-    derived.waveform = "waveform.json";
-    done += 0.2;
-  }
+    publish({ waveform: "waveform.json" });
+    if (transcribe) {
+      step("sound", "transcription", 0.3);
+      if (!have("transcript.v2.json")) {
+        const t = await oneWhisperAtATime(() => transcribeFile(out("audio.wav"), dir));
+        await Bun.write(out("transcript.v2.json"), JSON.stringify(t));
+      }
+      publish({ transcript: "transcript.v2.json" });
+    }
+    step("sound", "", 1);
+  };
 
-  if (transcribe) {
-    progress("transcription");
-    if (!have("transcript.v2.json")) await Bun.write(out("transcript.v2.json"), JSON.stringify(await transcribeFile(out("audio.wav"), dir)));
-    derived.transcript = "transcript.v2.json";
-    done += 2;
+  await Promise.all([image(), sound()]);
+  // Both branches are over: the scene changes are in analysis.json now (v2 marks the complete file).
+  if (asset.kind === "video" && !analysisDone && have("analysis.json")) {
+    const a = JSON.parse(readFileSync(out("analysis.json"), "utf8")) as Analysis;
+    await Bun.write(out("analysis.json"), JSON.stringify({ ...a, ...soundAnalysis, scenes: scenes ?? a.scenes, v: 2 }));
   }
   return { ...patch, derived, status: "ready" };
 }
 
-/** Silences, scene changes and integrated loudness, from ffmpeg filters. */
-export async function analyze(wav: string, video?: string): Promise<Analysis> {
+/**
+ * The full-resolution copy of a video (long side capped at 2560 px), made the first time an export
+ * needs it: everything else works on the proxy.
+ */
+export async function ensureFullRes(asset: Asset, sourcePath: string, onProgress: (p: number) => void = () => {}): Promise<Partial<Asset>> {
+  if (asset.kind !== "video") return {};
+  const out = (f: string) => join(cacheDir(asset.hash), f);
+  if (!existsSync(out("normalized.mp4"))) {
+    const info = await probe(sourcePath);
+    await ffmpeg(h264Copy(sourcePath, scaleTo(info.width ?? 1920, info.height ?? 1080, MAX_LONG_SIDE), "14M", out("normalized.tmp.mp4")), { duration: info.duration ?? asset.duration, onProgress });
+    renameSync(out("normalized.tmp.mp4"), out("normalized.mp4"));
+  }
+  return { derived: { ...asset.derived, normalized: "normalized.mp4" } };
+}
+
+/** Scene changes (seconds), from the proxy. */
+export async function analyzeScenes(video: string): Promise<number[]> {
+  const v = await run([FFMPEG, "-hide_banner", "-nostats", "-i", video, "-vf", "scale=160:-2,select='gt(scene,0.32)',showinfo", "-an", "-f", "null", "-"]);
+  return [...v.stderr.matchAll(/pts_time:([\d.]+)/g)].map((m) => Number(m[1]));
+}
+
+/** Silences and integrated loudness, from the sound. */
+export async function analyzeAudio(wav: string): Promise<Omit<Analysis, "scenes">> {
   const a = await run([FFMPEG, "-hide_banner", "-nostats", "-i", wav, "-af", "silencedetect=noise=-35dB:d=0.3,ebur128", "-f", "null", "-"]);
   const silences: Analysis["silences"] = [];
   let open: number | undefined;
@@ -118,12 +213,13 @@ export async function analyze(wav: string, video?: string): Promise<Analysis> {
     }
   }
   const lufs = /I:\s+(-?[\d.]+) LUFS/.exec(a.stderr.split("Summary:").at(-1) ?? "");
-  const scenes: number[] = [];
-  if (video) {
-    const v = await run([FFMPEG, "-hide_banner", "-nostats", "-i", video, "-vf", "scale=160:-2,select='gt(scene,0.32)',showinfo", "-an", "-f", "null", "-"]);
-    for (const m of v.stderr.matchAll(/pts_time:([\d.]+)/g)) scenes.push(Number(m[1]));
-  }
-  return { silences, scenes, loudness: lufs ? Number(lufs[1]) : undefined };
+  return { silences, loudness: lufs ? Number(lufs[1]) : undefined };
+}
+
+/** Silences, scene changes and integrated loudness, from ffmpeg filters. */
+export async function analyze(wav: string, video?: string): Promise<Analysis> {
+  const [a, scenes] = await Promise.all([analyzeAudio(wav), video ? analyzeScenes(video) : Promise.resolve([])]);
+  return { ...a, scenes };
 }
 
 /** Peak envelope, 20 values per second, 0..1. */

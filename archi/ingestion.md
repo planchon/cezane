@@ -7,16 +7,21 @@ cache global (`~/Cezane/cache`) : un fichier utilisé dans deux projets n'est tr
 | Étape | Outil | Quand |
 |---|---|---|
 | Métadonnées | ffprobe | import |
-| Normalisation : H.264, fréquence d'images constante, rotation appliquée, keyframes rapprochées (accès rapide à n'importe quelle image), résolution plafonnée avec de la marge pour les zooms | ffmpeg + encodeur matériel VideoToolbox | import |
+| Proxy : H.264, fréquence d'images constante, rotation appliquée, keyframes rapprochées (accès rapide à n'importe quelle image), 960 px de grand côté | ffmpeg + encodeur matériel VideoToolbox | import |
+| Copie pleine résolution : mêmes règles, grand côté plafonné à 2560 px (de la marge pour les zooms) | ffmpeg + VideoToolbox | au premier export |
 | Audio en WAV 48 kHz | ffmpeg | import |
 | Transcription mot à mot | whisper.cpp sur le GPU (Metal), modèle large-v3-turbo | import |
 | Silences, changements de plan, loudness | ffmpeg (`silencedetect`, score de scène, `ebur128`) | import |
-| Débruitage de la voix | DeepFilterNet, version nettoyée gardée à côté de l'originale | import |
+| Voix traitée : débruitage, égaliseur, de-esser, compresseur, sur le rush entier | ffmpeg (`arnndn`) | import, puis à chaque changement de preset voix |
 | Vignettes et forme d'onde pour l'UI | ffmpeg | import |
-| Détourage de personne | `cezane-vision` (Apple Vision, sur le Neural Engine, gratuit) ; modèles de détourage vidéo de FAL en secours si la qualité ne suffit pas | à la première utilisation |
-| LUT appliquée | ffmpeg `lut3d` | à la première utilisation |
+| Détourage de personne | `cezane-vision` (Apple Vision, sur le Neural Engine, gratuit) ; modèles de détourage vidéo de FAL en secours si la qualité ne suffit pas | par passage, quand le montage le montre ([vitesse.md](vitesse.md)) |
 
 ## Notes
+
+- **Deux branches en parallèle** : l'image (proxy, vignettes, changements de plan) et le son
+  (WAV, silences, transcription). Chaque résultat est publié dès qu'il existe, et le détourage
+  et la piste du sujet du lecteur lisent le proxy ([vitesse.md](vitesse.md)). Le HEVC est décodé
+  sur la puce vidéo du Mac (`-hwaccel videotoolbox`).
 
 - **H.264 obligatoire** : l'iPhone filme en HEVC par défaut, et Remotion ne peut pas décoder le
   HEVC pendant un rendu headless.
@@ -29,4 +34,4 @@ cache global (`~/Cezane/cache`) : un fichier utilisé dans deux projets n'est tr
 - **Cache** : taille maximale avec éviction des éléments les moins utilisés (le disque est
   limité).
 - Les traitements « à la première utilisation » ont pour clé le fichier **et** les paramètres
-  (par exemple LUT + intensité).
+  (par exemple le passage et la résolution d'un détourage, le preset d'une voix).

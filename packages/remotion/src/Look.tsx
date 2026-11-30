@@ -6,7 +6,7 @@ import { unit } from "./ui/anim";
 import { TimelineView } from "./Timeline";
 
 /** Several labeled frames (of one or several montages) in a single image, so Claude looks once. */
-export const Look: React.FC<LookProps> = ({ montage, assets, items, columns }) => {
+export const Look: React.FC<LookProps> = ({ montage, assets, luts, items, columns }) => {
   const { width: W, height: H } = useVideoConfig();
   const k = unit(W, H);
   const n = Math.max(1, items.length);
@@ -36,7 +36,7 @@ export const Look: React.FC<LookProps> = ({ montage, assets, items, columns }) =
           <div key={i} style={{ position: "absolute", left: (i % cols) * cw, top: Math.floor(i / cols) * ch, width: cw, height: ch, overflow: "hidden", outline: `${2 * k}px solid ${colors.night}` }}>
             <div style={{ position: "absolute", left: 0, top: 0, width: mw, height: mh, transform: `translate(${ox}px, ${oy}px) scale(${s})`, transformOrigin: "0 0" }}>
               <Freeze frame={item.frame}>
-                <TimelineView montage={m} assets={assets} />
+                <TimelineView montage={m} assets={assets} luts={luts} />
               </Freeze>
             </div>
             <div style={{ position: "absolute", left: 10 * k, top: 10 * k, padding: `${5 * k}px ${12 * k}px`, borderRadius: 8 * k, background: "rgba(43,42,38,0.85)", color: colors.white, fontFamily: fonts.mono, fontWeight: 700, fontSize: Math.max(18, 26 * k * Math.min(1, cw / 540)) }}>

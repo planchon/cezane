@@ -1,0 +1,1256 @@
+{
+  "label": "conversation",
+  "commit": "7962b57",
+  "dirty": true,
+  "date": "2026-11-30T09:42:00.635Z",
+  "machine": {
+    "cpu": "Apple M1 Pro",
+    "memoryGb": 16,
+    "macos": "26.2"
+  },
+  "appRunning": false,
+  "config": "2911",
+  "runs": {
+    "claude": 2,
+    "render": 1
+  },
+  "import": {
+    "seconds": 43.5,
+    "phases": {
+      "ingest · proxy + audio": 0.3,
+      "ingest · audio": 0.5,
+      "ingest · proxy + analyse": 0.5,
+      "ingest · analyse": 0.8,
+      "ingest · Import": 0.3,
+      "ingest · proxy + transcription": 14.1,
+      "ingest · proxy": 23.2,
+      "ingest · vignettes": 2.3,
+      "ingest · plans": 2.5
+    },
+    "timeline": [
+      {
+        "kind": "ingest",
+        "label": "proxy + audio",
+        "start": 0.5,
+        "end": 0.8
+      },
+      {
+        "kind": "ingest",
+        "label": "audio",
+        "start": 0.5,
+        "end": 1
+      },
+      {
+        "kind": "ingest",
+        "label": "proxy + analyse",
+        "start": 0.8,
+        "end": 1.3
+      },
+      {
+        "kind": "ingest",
+        "label": "analyse",
+        "start": 1,
+        "end": 1.8
+      },
+      {
+        "kind": "ingest",
+        "label": "Import",
+        "start": 1.8,
+        "end": 2
+      },
+      {
+        "kind": "ingest",
+        "label": "proxy + transcription",
+        "start": 1.3,
+        "end": 15.4
+      },
+      {
+        "kind": "ingest",
+        "label": "proxy",
+        "start": 15.4,
+        "end": 38.7
+      },
+      {
+        "kind": "ingest",
+        "label": "vignettes",
+        "start": 38.7,
+        "end": 40.9
+      },
+      {
+        "kind": "ingest",
+        "label": "plans",
+        "start": 40.9,
+        "end": 43.5
+      }
+    ],
+    "milestones": {
+      "dji_export_20261129_215003_0.f_compose_0 (1) · audio": 0.8,
+      "dji_export_20261129_215003_0.f_compose_0 (1) · analysis": 1,
+      "Bee Gees - Stayin' Alive (Instrumental) · audio": 1,
+      "dji_export_20261129_215003_0.f_compose_0 (1) · waveform": 1.3,
+      "Bee Gees - Stayin' Alive (Instrumental) · analysis": 1.3,
+      "Bee Gees - Stayin' Alive (Instrumental) · waveform": 1.8,
+      "Screenshot 2026-11-29 at 22.57.52 · normalized": 1.8,
+      "Screenshot 2026-11-29 at 22.57.52 · poster": 1.8,
+      "shutup · normalized": 2,
+      "shutup · poster": 2,
+      "dji_export_20261129_215003_0.f_compose_0 (1) · transcript": 15.4,
+      "dji_export_20261129_215003_0.f_compose_0 (1) · proxy": 38.7,
+      "dji_export_20261129_215003_0.f_compose_0 (1) · thumbs": 40.9,
+      "dji_export_20261129_215003_0.f_compose_0 (1) · poster": 40.9
+    },
+    "assets": [
+      {
+        "name": "dji_export_20261129_215003_0.f_compose_0 (1)",
+        "kind": "video",
+        "status": "ready"
+      },
+      {
+        "name": "Bee Gees - Stayin' Alive (Instrumental)",
+        "kind": "audio",
+        "status": "ready"
+      },
+      {
+        "name": "Screenshot 2026-11-29 at 22.57.52",
+        "kind": "image",
+        "status": "ready"
+      },
+      {
+        "name": "shutup",
+        "kind": "image",
+        "status": "ready"
+      }
+    ]
+  },
+  "renders": [
+    [
+      {
+        "name": "V1 · premier montage, cache vide",
+        "seconds": 198.5,
+        "previewSeconds": 3.9,
+        "status": "ready",
+        "renderSeconds": 152.5,
+        "segments": {
+          "rendered": 47,
+          "total": 47
+        },
+        "phases": {
+          "render · Export": 152.2,
+          "render · Pleine résolution": 38.9,
+          "render · Détourage": 7.3
+        },
+        "timeline": [
+          {
+            "kind": "render",
+            "label": "Export",
+            "start": 4,
+            "end": 4.7
+          },
+          {
+            "kind": "render",
+            "label": "Pleine résolution",
+            "start": 4.7,
+            "end": 43.7
+          },
+          {
+            "kind": "render",
+            "label": "Détourage",
+            "start": 43.7,
+            "end": 51
+          },
+          {
+            "kind": "render",
+            "label": "Export",
+            "start": 51,
+            "end": 202.4
+          }
+        ],
+        "milestones": {
+          "dji_export_20261129_215003_0.f_compose_0 (1) · proxy": 4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · audio": 4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · transcript": 4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · analysis": 4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · thumbs": 4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · poster": 4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · waveform": 4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · cutouts": 4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · subject": 4,
+          "Bee Gees - Stayin' Alive (Instrumental) · audio": 4,
+          "Bee Gees - Stayin' Alive (Instrumental) · analysis": 4,
+          "Bee Gees - Stayin' Alive (Instrumental) · waveform": 4,
+          "Screenshot 2026-11-29 at 22.57.52 · normalized": 4,
+          "Screenshot 2026-11-29 at 22.57.52 · poster": 4,
+          "shutup · normalized": 4,
+          "shutup · poster": 4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · normalized": 41.9
+        },
+        "cutoutCold": true
+      },
+      {
+        "name": "V3 · commentaires 1 et 3 à 7",
+        "seconds": 28.8,
+        "previewSeconds": 0.4,
+        "status": "ready",
+        "renderSeconds": 28.5,
+        "segments": {
+          "rendered": 6,
+          "total": 36
+        },
+        "phases": {
+          "render · Export": 28.8
+        },
+        "timeline": [
+          {
+            "kind": "render",
+            "label": "Export",
+            "start": 0.4,
+            "end": 29.2
+          }
+        ],
+        "milestones": {
+          "dji_export_20261129_215003_0.f_compose_0 (1) · proxy": 0.4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · audio": 0.4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · transcript": 0.4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · analysis": 0.4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · thumbs": 0.4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · poster": 0.4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · waveform": 0.4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · normalized": 0.4,
+          "Bee Gees - Stayin' Alive (Instrumental) · audio": 0.4,
+          "Bee Gees - Stayin' Alive (Instrumental) · analysis": 0.4,
+          "Bee Gees - Stayin' Alive (Instrumental) · waveform": 0.4,
+          "Screenshot 2026-11-29 at 22.57.52 · normalized": 0.4,
+          "Screenshot 2026-11-29 at 22.57.52 · poster": 0.4,
+          "shutup · normalized": 0.4,
+          "shutup · poster": 0.4
+        },
+        "cutoutCold": false
+      },
+      {
+        "name": "V4 · un mème ajouté",
+        "seconds": 5.7,
+        "previewSeconds": 0.4,
+        "status": "ready",
+        "renderSeconds": 5.4,
+        "segments": {
+          "rendered": 1,
+          "total": 36
+        },
+        "phases": {
+          "render · Export": 5.7
+        },
+        "timeline": [
+          {
+            "kind": "render",
+            "label": "Export",
+            "start": 0.4,
+            "end": 6.1
+          }
+        ],
+        "milestones": {
+          "dji_export_20261129_215003_0.f_compose_0 (1) · proxy": 0.4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · audio": 0.4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · transcript": 0.4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · analysis": 0.4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · thumbs": 0.4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · poster": 0.4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · waveform": 0.4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · normalized": 0.4,
+          "Bee Gees - Stayin' Alive (Instrumental) · audio": 0.4,
+          "Bee Gees - Stayin' Alive (Instrumental) · analysis": 0.4,
+          "Bee Gees - Stayin' Alive (Instrumental) · waveform": 0.4,
+          "Screenshot 2026-11-29 at 22.57.52 · normalized": 0.4,
+          "Screenshot 2026-11-29 at 22.57.52 · poster": 0.4,
+          "shutup · normalized": 0.4,
+          "shutup · poster": 0.4
+        },
+        "cutoutCold": false
+      },
+      {
+        "name": "Nouveau rendu sans changement",
+        "seconds": 0.8,
+        "previewSeconds": 0.4,
+        "status": "ready",
+        "renderSeconds": 0.6,
+        "segments": {
+          "rendered": 0,
+          "total": 36
+        },
+        "phases": {
+          "render · Export": 0.8
+        },
+        "timeline": [
+          {
+            "kind": "render",
+            "label": "Export",
+            "start": 0.4,
+            "end": 1.2
+          }
+        ],
+        "milestones": {
+          "dji_export_20261129_215003_0.f_compose_0 (1) · proxy": 0.4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · audio": 0.4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · transcript": 0.4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · analysis": 0.4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · thumbs": 0.4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · poster": 0.4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · waveform": 0.4,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · normalized": 0.4,
+          "Bee Gees - Stayin' Alive (Instrumental) · audio": 0.4,
+          "Bee Gees - Stayin' Alive (Instrumental) · analysis": 0.4,
+          "Bee Gees - Stayin' Alive (Instrumental) · waveform": 0.4,
+          "Screenshot 2026-11-29 at 22.57.52 · normalized": 0.4,
+          "Screenshot 2026-11-29 at 22.57.52 · poster": 0.4,
+          "shutup · normalized": 0.4,
+          "shutup · poster": 0.4
+        },
+        "cutoutCold": false
+      }
+    ]
+  ],
+  "firstCut": [
+    {
+      "sessionSeconds": 18.5,
+      "watchableSeconds": 20.5,
+      "versionReadySeconds": 20.5,
+      "denied": [],
+      "errors": [],
+      "costUsd": 0.11904959999999999,
+      "claude": {
+        "file": "/Users/paul/.claude/projects/-Users-paul-cezane-bench-2026-11-30-1042-conversation-Projets-cut1/b61025cd-7ec8-461a-b364-1214ad3f7a33.jsonl",
+        "seconds": 17.6,
+        "toolWaitSeconds": 2,
+        "modelSeconds": 15.6,
+        "turns": 7,
+        "tools": {
+          "transcript": {
+            "calls": 2,
+            "seconds": 0
+          },
+          "edit": {
+            "calls": 2,
+            "seconds": 0
+          },
+          "cut_silences": {
+            "calls": 1,
+            "seconds": 0
+          },
+          "overview": {
+            "calls": 1,
+            "seconds": 0
+          },
+          "green_screen": {
+            "calls": 1,
+            "seconds": 0
+          },
+          "look": {
+            "calls": 1,
+            "seconds": 1.9
+          }
+        },
+        "longestWaits": [
+          {
+            "tool": "look",
+            "seconds": 1.9
+          },
+          {
+            "tool": "transcript",
+            "seconds": 0
+          },
+          {
+            "tool": "edit",
+            "seconds": 0
+          }
+        ],
+        "tokens": {
+          "input_tokens": 14,
+          "cache_creation_input_tokens": 23192,
+          "cache_read_input_tokens": 114427,
+          "output_tokens": 1464
+        }
+      },
+      "tools": [
+        {
+          "t": 2.4,
+          "tool": "transcript"
+        },
+        {
+          "t": 4.3,
+          "tool": "edit"
+        },
+        {
+          "t": 4.4,
+          "tool": "cut_silences"
+        },
+        {
+          "t": 5.5,
+          "tool": "transcript"
+        },
+        {
+          "t": 8.8,
+          "tool": "overview"
+        },
+        {
+          "t": 11.6,
+          "tool": "edit"
+        },
+        {
+          "t": 11.9,
+          "tool": "green_screen"
+        },
+        {
+          "t": 12.9,
+          "tool": "look"
+        }
+      ],
+      "phases": {
+        "cutout · Détourage": 4
+      },
+      "timeline": [
+        {
+          "kind": "cutout",
+          "label": "Détourage",
+          "start": 12.5,
+          "end": 16.5
+        }
+      ],
+      "milestones": {
+        "dji_export_20261129_215003_0.f_compose_0 (1) · proxy": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · audio": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · transcript": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · analysis": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · thumbs": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · poster": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · waveform": 0.5,
+        "Bee Gees - Stayin' Alive (Instrumental) · audio": 0.5,
+        "Bee Gees - Stayin' Alive (Instrumental) · analysis": 0.5,
+        "Bee Gees - Stayin' Alive (Instrumental) · waveform": 0.5,
+        "Screenshot 2026-11-29 at 22.57.52 · normalized": 0.5,
+        "Screenshot 2026-11-29 at 22.57.52 · poster": 0.5,
+        "shutup · normalized": 0.5,
+        "shutup · poster": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · cutouts": 13.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · subject": 13.5
+      }
+    },
+    {
+      "sessionSeconds": 16.4,
+      "watchableSeconds": 18.4,
+      "versionReadySeconds": 18.4,
+      "denied": [],
+      "errors": [],
+      "costUsd": 0.0636002,
+      "claude": {
+        "file": "/Users/paul/.claude/projects/-Users-paul-cezane-bench-2026-11-30-1042-conversation-Projets-cut2/3a2122e0-0d25-4752-8163-8cb8c9dcb97c.jsonl",
+        "seconds": 15.6,
+        "toolWaitSeconds": 2,
+        "modelSeconds": 13.6,
+        "turns": 9,
+        "tools": {
+          "cut_silences": {
+            "calls": 2,
+            "seconds": 0
+          },
+          "overview": {
+            "calls": 2,
+            "seconds": 0
+          },
+          "edit": {
+            "calls": 3,
+            "seconds": 0
+          },
+          "transcript": {
+            "calls": 2,
+            "seconds": 0
+          },
+          "green_screen": {
+            "calls": 1,
+            "seconds": 0
+          },
+          "look": {
+            "calls": 1,
+            "seconds": 1.8
+          }
+        },
+        "longestWaits": [
+          {
+            "tool": "look",
+            "seconds": 1.8
+          },
+          {
+            "tool": "cut_silences",
+            "seconds": 0
+          },
+          {
+            "tool": "overview",
+            "seconds": 0
+          }
+        ],
+        "tokens": {
+          "input_tokens": 18,
+          "cache_creation_input_tokens": 8443,
+          "cache_read_input_tokens": 166493,
+          "output_tokens": 1286
+        }
+      },
+      "tools": [
+        {
+          "t": 2,
+          "tool": "cut_silences"
+        },
+        {
+          "t": 2.9,
+          "tool": "overview"
+        },
+        {
+          "t": 4.4,
+          "tool": "edit"
+        },
+        {
+          "t": 4.5,
+          "tool": "transcript"
+        },
+        {
+          "t": 5.6,
+          "tool": "cut_silences"
+        },
+        {
+          "t": 6.4,
+          "tool": "transcript"
+        },
+        {
+          "t": 9,
+          "tool": "edit"
+        },
+        {
+          "t": 9.4,
+          "tool": "green_screen"
+        },
+        {
+          "t": 10.5,
+          "tool": "look"
+        },
+        {
+          "t": 10.5,
+          "tool": "overview"
+        },
+        {
+          "t": 13.6,
+          "tool": "edit"
+        }
+      ],
+      "phases": {
+        "cutout · Détourage": 4
+      },
+      "timeline": [
+        {
+          "kind": "cutout",
+          "label": "Détourage",
+          "start": 10,
+          "end": 14
+        }
+      ],
+      "milestones": {
+        "dji_export_20261129_215003_0.f_compose_0 (1) · proxy": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · audio": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · transcript": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · analysis": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · thumbs": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · poster": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · waveform": 0.5,
+        "Bee Gees - Stayin' Alive (Instrumental) · audio": 0.5,
+        "Bee Gees - Stayin' Alive (Instrumental) · analysis": 0.5,
+        "Bee Gees - Stayin' Alive (Instrumental) · waveform": 0.5,
+        "Screenshot 2026-11-29 at 22.57.52 · normalized": 0.5,
+        "Screenshot 2026-11-29 at 22.57.52 · poster": 0.5,
+        "shutup · normalized": 0.5,
+        "shutup · poster": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · cutouts": 11.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · subject": 11.5
+      }
+    }
+  ],
+  "batch": [
+    {
+      "sessionSeconds": 36.6,
+      "watchableSeconds": 38.6,
+      "versionReadySeconds": 38.6,
+      "denied": [],
+      "errors": [],
+      "costUsd": 0.16584500000000002,
+      "claude": {
+        "file": "/Users/paul/.claude/projects/-Users-paul-cezane-bench-2026-11-30-1042-conversation-Projets-batch1/c48014d8-c452-4add-8f87-cc808e900ab4.jsonl",
+        "seconds": 35.7,
+        "toolWaitSeconds": 1.7,
+        "modelSeconds": 34,
+        "turns": 5,
+        "tools": {
+          "transcript": {
+            "calls": 4,
+            "seconds": 0
+          },
+          "edit": {
+            "calls": 1,
+            "seconds": 0
+          },
+          "look": {
+            "calls": 1,
+            "seconds": 1.5
+          },
+          "resolve": {
+            "calls": 6,
+            "seconds": 0
+          }
+        },
+        "longestWaits": [
+          {
+            "tool": "look",
+            "seconds": 1.5
+          },
+          {
+            "tool": "transcript",
+            "seconds": 0
+          },
+          {
+            "tool": "transcript",
+            "seconds": 0
+          }
+        ],
+        "tokens": {
+          "input_tokens": 10,
+          "cache_creation_input_tokens": 27652,
+          "cache_read_input_tokens": 95505,
+          "output_tokens": 4516
+        }
+      },
+      "tools": [
+        {
+          "t": 5.4,
+          "tool": "transcript"
+        },
+        {
+          "t": 5.8,
+          "tool": "transcript"
+        },
+        {
+          "t": 6.1,
+          "tool": "transcript"
+        },
+        {
+          "t": 6.4,
+          "tool": "transcript"
+        },
+        {
+          "t": 27.2,
+          "tool": "edit"
+        },
+        {
+          "t": 28,
+          "tool": "look"
+        },
+        {
+          "t": 31,
+          "tool": "resolve"
+        },
+        {
+          "t": 31.5,
+          "tool": "resolve"
+        },
+        {
+          "t": 32.1,
+          "tool": "resolve"
+        },
+        {
+          "t": 32.6,
+          "tool": "resolve"
+        },
+        {
+          "t": 33.1,
+          "tool": "resolve"
+        },
+        {
+          "t": 33.4,
+          "tool": "resolve"
+        }
+      ],
+      "phases": {
+        "cutout · Détourage": 4
+      },
+      "timeline": [
+        {
+          "kind": "cutout",
+          "label": "Détourage",
+          "start": 27.6,
+          "end": 31.6
+        }
+      ],
+      "milestones": {
+        "dji_export_20261129_215003_0.f_compose_0 (1) · proxy": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · audio": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · transcript": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · analysis": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · thumbs": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · poster": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · waveform": 0.5,
+        "Bee Gees - Stayin' Alive (Instrumental) · audio": 0.5,
+        "Bee Gees - Stayin' Alive (Instrumental) · analysis": 0.5,
+        "Bee Gees - Stayin' Alive (Instrumental) · waveform": 0.5,
+        "Screenshot 2026-11-29 at 22.57.52 · normalized": 0.5,
+        "Screenshot 2026-11-29 at 22.57.52 · poster": 0.5,
+        "shutup · normalized": 0.5,
+        "shutup · poster": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · cutouts": 1,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · subject": 1
+      }
+    },
+    {
+      "sessionSeconds": 57.4,
+      "watchableSeconds": 59.4,
+      "versionReadySeconds": 59.4,
+      "denied": [],
+      "errors": [],
+      "costUsd": 0.1767827,
+      "claude": {
+        "file": "/Users/paul/.claude/projects/-Users-paul-cezane-bench-2026-11-30-1042-conversation-Projets-batch2/4b05d1dc-2e30-49a7-951a-0e82b2a1c2cf.jsonl",
+        "seconds": 56.5,
+        "toolWaitSeconds": 1.2,
+        "modelSeconds": 55.3,
+        "turns": 7,
+        "tools": {
+          "transcript": {
+            "calls": 4,
+            "seconds": 0
+          },
+          "overview": {
+            "calls": 1,
+            "seconds": 0
+          },
+          "edit": {
+            "calls": 2,
+            "seconds": 0
+          },
+          "look": {
+            "calls": 1,
+            "seconds": 0.9
+          },
+          "resolve": {
+            "calls": 6,
+            "seconds": 0
+          }
+        },
+        "longestWaits": [
+          {
+            "tool": "look",
+            "seconds": 0.9
+          },
+          {
+            "tool": "transcript",
+            "seconds": 0
+          },
+          {
+            "tool": "transcript",
+            "seconds": 0
+          }
+        ],
+        "tokens": {
+          "input_tokens": 14,
+          "cache_creation_input_tokens": 20994,
+          "cache_read_input_tokens": 184322,
+          "output_tokens": 7384
+        }
+      },
+      "tools": [
+        {
+          "t": 4,
+          "tool": "transcript"
+        },
+        {
+          "t": 4.4,
+          "tool": "transcript"
+        },
+        {
+          "t": 4.6,
+          "tool": "transcript"
+        },
+        {
+          "t": 22.4,
+          "tool": "transcript"
+        },
+        {
+          "t": 22.4,
+          "tool": "overview"
+        },
+        {
+          "t": 45.4,
+          "tool": "edit"
+        },
+        {
+          "t": 46.4,
+          "tool": "look"
+        },
+        {
+          "t": 50.3,
+          "tool": "edit"
+        },
+        {
+          "t": 51.8,
+          "tool": "resolve"
+        },
+        {
+          "t": 52.3,
+          "tool": "resolve"
+        },
+        {
+          "t": 53,
+          "tool": "resolve"
+        },
+        {
+          "t": 53.7,
+          "tool": "resolve"
+        },
+        {
+          "t": 54.2,
+          "tool": "resolve"
+        },
+        {
+          "t": 54.7,
+          "tool": "resolve"
+        }
+      ],
+      "phases": {},
+      "timeline": [],
+      "milestones": {
+        "dji_export_20261129_215003_0.f_compose_0 (1) · proxy": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · audio": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · transcript": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · analysis": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · thumbs": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · poster": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · waveform": 0.5,
+        "Bee Gees - Stayin' Alive (Instrumental) · audio": 0.5,
+        "Bee Gees - Stayin' Alive (Instrumental) · analysis": 0.5,
+        "Bee Gees - Stayin' Alive (Instrumental) · waveform": 0.5,
+        "Screenshot 2026-11-29 at 22.57.52 · normalized": 0.5,
+        "Screenshot 2026-11-29 at 22.57.52 · poster": 0.5,
+        "shutup · normalized": 0.5,
+        "shutup · poster": 0.5,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · cutouts": 1,
+        "dji_export_20261129_215003_0.f_compose_0 (1) · subject": 1
+      }
+    }
+  ],
+  "chain": [
+    [
+      {
+        "sessionSeconds": 28.2,
+        "watchableSeconds": 30.2,
+        "versionReadySeconds": 30.2,
+        "denied": [],
+        "errors": [],
+        "costUsd": 0.09883120000000001,
+        "claude": {
+          "file": "/Users/paul/.claude/projects/-Users-paul-cezane-bench-2026-11-30-1042-conversation-Projets-chain1/89c44caa-1ad5-4c0f-af45-c5ae10e9f7da.jsonl",
+          "seconds": 27.3,
+          "toolWaitSeconds": 1,
+          "modelSeconds": 26.3,
+          "turns": 6,
+          "tools": {
+            "transcript": {
+              "calls": 3,
+              "seconds": 0
+            },
+            "edit": {
+              "calls": 1,
+              "seconds": 0
+            },
+            "look": {
+              "calls": 1,
+              "seconds": 0.9
+            },
+            "resolve": {
+              "calls": 3,
+              "seconds": 0
+            }
+          },
+          "longestWaits": [
+            {
+              "tool": "look",
+              "seconds": 0.9
+            },
+            {
+              "tool": "transcript",
+              "seconds": 0
+            },
+            {
+              "tool": "transcript",
+              "seconds": 0
+            }
+          ],
+          "tokens": {
+            "input_tokens": 12,
+            "cache_creation_input_tokens": 13116,
+            "cache_read_input_tokens": 128465,
+            "output_tokens": 3303
+          }
+        },
+        "tools": [
+          {
+            "t": 4.2,
+            "tool": "transcript"
+          },
+          {
+            "t": 4.5,
+            "tool": "transcript"
+          },
+          {
+            "t": 7.7,
+            "tool": "transcript"
+          },
+          {
+            "t": 20.8,
+            "tool": "edit"
+          },
+          {
+            "t": 21.5,
+            "tool": "look"
+          },
+          {
+            "t": 25,
+            "tool": "resolve"
+          },
+          {
+            "t": 25.5,
+            "tool": "resolve"
+          },
+          {
+            "t": 26.2,
+            "tool": "resolve"
+          }
+        ],
+        "phases": {},
+        "timeline": [],
+        "milestones": {
+          "dji_export_20261129_215003_0.f_compose_0 (1) · proxy": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · audio": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · transcript": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · analysis": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · thumbs": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · poster": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · waveform": 0.5,
+          "Bee Gees - Stayin' Alive (Instrumental) · audio": 0.5,
+          "Bee Gees - Stayin' Alive (Instrumental) · analysis": 0.5,
+          "Bee Gees - Stayin' Alive (Instrumental) · waveform": 0.5,
+          "Screenshot 2026-11-29 at 22.57.52 · normalized": 0.5,
+          "Screenshot 2026-11-29 at 22.57.52 · poster": 0.5,
+          "shutup · normalized": 0.5,
+          "shutup · poster": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · cutouts": 1,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · subject": 1
+        }
+      },
+      {
+        "sessionSeconds": 33.7,
+        "watchableSeconds": 35.7,
+        "versionReadySeconds": 35.7,
+        "denied": [],
+        "errors": [],
+        "costUsd": 0.20240170000000002,
+        "claude": {
+          "file": "/Users/paul/.claude/projects/-Users-paul-cezane-bench-2026-11-30-1042-conversation-Projets-chain1/89c44caa-1ad5-4c0f-af45-c5ae10e9f7da.jsonl",
+          "seconds": 32.8,
+          "toolWaitSeconds": 1.3,
+          "modelSeconds": 31.5,
+          "turns": 8,
+          "tools": {
+            "transcript": {
+              "calls": 1,
+              "seconds": 0
+            },
+            "Bash": {
+              "calls": 4,
+              "seconds": 1.1
+            },
+            "edit": {
+              "calls": 1,
+              "seconds": 0
+            },
+            "resolve": {
+              "calls": 3,
+              "seconds": 0
+            }
+          },
+          "longestWaits": [
+            {
+              "tool": "Bash",
+              "seconds": 0.8
+            },
+            {
+              "tool": "Bash",
+              "seconds": 0.1
+            },
+            {
+              "tool": "Bash",
+              "seconds": 0.1
+            }
+          ],
+          "tokens": {
+            "input_tokens": 18,
+            "cache_creation_input_tokens": 8935,
+            "cache_read_input_tokens": 256245,
+            "output_tokens": 4217
+          }
+        },
+        "tools": [
+          {
+            "t": 1.8,
+            "tool": "transcript"
+          },
+          {
+            "t": 12.3,
+            "tool": "Bash"
+          },
+          {
+            "t": 14.8,
+            "tool": "Bash"
+          },
+          {
+            "t": 16.4,
+            "tool": "Bash"
+          },
+          {
+            "t": 21.6,
+            "tool": "Bash"
+          },
+          {
+            "t": 28.4,
+            "tool": "edit"
+          },
+          {
+            "t": 30,
+            "tool": "resolve"
+          },
+          {
+            "t": 30.6,
+            "tool": "resolve"
+          },
+          {
+            "t": 31.1,
+            "tool": "resolve"
+          }
+        ],
+        "phases": {},
+        "timeline": [],
+        "milestones": {
+          "dji_export_20261129_215003_0.f_compose_0 (1) · proxy": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · audio": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · transcript": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · analysis": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · thumbs": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · poster": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · waveform": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · cutouts": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · subject": 0.5,
+          "Bee Gees - Stayin' Alive (Instrumental) · audio": 0.5,
+          "Bee Gees - Stayin' Alive (Instrumental) · analysis": 0.5,
+          "Bee Gees - Stayin' Alive (Instrumental) · waveform": 0.5,
+          "Screenshot 2026-11-29 at 22.57.52 · normalized": 0.5,
+          "Screenshot 2026-11-29 at 22.57.52 · poster": 0.5,
+          "shutup · normalized": 0.5,
+          "shutup · poster": 0.5
+        }
+      }
+    ],
+    [
+      {
+        "sessionSeconds": 24.2,
+        "watchableSeconds": 26.2,
+        "versionReadySeconds": 26.2,
+        "denied": [],
+        "errors": [],
+        "costUsd": 0.0905599,
+        "claude": {
+          "file": "/Users/paul/.claude/projects/-Users-paul-cezane-bench-2026-11-30-1042-conversation-Projets-chain2/b598ea1a-3e10-43c6-9edd-791ec458e910.jsonl",
+          "seconds": 23.3,
+          "toolWaitSeconds": 0.9,
+          "modelSeconds": 22.4,
+          "turns": 6,
+          "tools": {
+            "transcript": {
+              "calls": 3,
+              "seconds": 0
+            },
+            "edit": {
+              "calls": 1,
+              "seconds": 0
+            },
+            "look": {
+              "calls": 1,
+              "seconds": 0.8
+            },
+            "resolve": {
+              "calls": 3,
+              "seconds": 0
+            }
+          },
+          "longestWaits": [
+            {
+              "tool": "look",
+              "seconds": 0.8
+            },
+            {
+              "tool": "transcript",
+              "seconds": 0
+            },
+            {
+              "tool": "transcript",
+              "seconds": 0
+            }
+          ],
+          "tokens": {
+            "input_tokens": 12,
+            "cache_creation_input_tokens": 12411,
+            "cache_read_input_tokens": 126627,
+            "output_tokens": 2777
+          }
+        },
+        "tools": [
+          {
+            "t": 4.1,
+            "tool": "transcript"
+          },
+          {
+            "t": 4.4,
+            "tool": "transcript"
+          },
+          {
+            "t": 5.5,
+            "tool": "transcript"
+          },
+          {
+            "t": 16.6,
+            "tool": "edit"
+          },
+          {
+            "t": 17.5,
+            "tool": "look"
+          },
+          {
+            "t": 20.3,
+            "tool": "resolve"
+          },
+          {
+            "t": 20.9,
+            "tool": "resolve"
+          },
+          {
+            "t": 21.4,
+            "tool": "resolve"
+          }
+        ],
+        "phases": {},
+        "timeline": [],
+        "milestones": {
+          "dji_export_20261129_215003_0.f_compose_0 (1) · proxy": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · audio": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · transcript": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · analysis": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · thumbs": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · poster": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · waveform": 0.5,
+          "Bee Gees - Stayin' Alive (Instrumental) · audio": 0.5,
+          "Bee Gees - Stayin' Alive (Instrumental) · analysis": 0.5,
+          "Bee Gees - Stayin' Alive (Instrumental) · waveform": 0.5,
+          "Screenshot 2026-11-29 at 22.57.52 · normalized": 0.5,
+          "Screenshot 2026-11-29 at 22.57.52 · poster": 0.5,
+          "shutup · normalized": 0.5,
+          "shutup · poster": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · cutouts": 1,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · subject": 1
+        }
+      },
+      {
+        "sessionSeconds": 13.1,
+        "watchableSeconds": 15.1,
+        "versionReadySeconds": 15.1,
+        "denied": [],
+        "errors": [],
+        "costUsd": 0.1362749,
+        "claude": {
+          "file": "/Users/paul/.claude/projects/-Users-paul-cezane-bench-2026-11-30-1042-conversation-Projets-chain2/b598ea1a-3e10-43c6-9edd-791ec458e910.jsonl",
+          "seconds": 12.2,
+          "toolWaitSeconds": 0.1,
+          "modelSeconds": 12.1,
+          "turns": 3,
+          "tools": {
+            "edit": {
+              "calls": 1,
+              "seconds": 0
+            },
+            "resolve": {
+              "calls": 3,
+              "seconds": 0
+            }
+          },
+          "longestWaits": [
+            {
+              "tool": "edit",
+              "seconds": 0
+            },
+            {
+              "tool": "resolve",
+              "seconds": 0
+            },
+            {
+              "tool": "resolve",
+              "seconds": 0
+            }
+          ],
+          "tokens": {
+            "input_tokens": 8,
+            "cache_creation_input_tokens": 5409,
+            "cache_read_input_tokens": 87130,
+            "output_tokens": 1535
+          }
+        },
+        "tools": [
+          {
+            "t": 8.2,
+            "tool": "edit"
+          },
+          {
+            "t": 9.8,
+            "tool": "resolve"
+          },
+          {
+            "t": 10.2,
+            "tool": "resolve"
+          },
+          {
+            "t": 10.8,
+            "tool": "resolve"
+          }
+        ],
+        "phases": {},
+        "timeline": [],
+        "milestones": {
+          "dji_export_20261129_215003_0.f_compose_0 (1) · proxy": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · audio": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · transcript": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · analysis": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · thumbs": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · poster": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · waveform": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · cutouts": 0.5,
+          "dji_export_20261129_215003_0.f_compose_0 (1) · subject": 0.5,
+          "Bee Gees - Stayin' Alive (Instrumental) · audio": 0.5,
+          "Bee Gees - Stayin' Alive (Instrumental) · analysis": 0.5,
+          "Bee Gees - Stayin' Alive (Instrumental) · waveform": 0.5,
+          "Screenshot 2026-11-29 at 22.57.52 · normalized": 0.5,
+          "Screenshot 2026-11-29 at 22.57.52 · poster": 0.5,
+          "shutup · normalized": 0.5,
+          "shutup · poster": 0.5
+        }
+      }
+    ]
+  ]
+}

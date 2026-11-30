@@ -10,7 +10,7 @@ type Waiting = { job: Job; run: Runner; resolve: (j: Job) => void };
  * (CEZANE_PARALLEL_RENDERS, default 2; the Remotion worker still renders one segment at a time,
  * the ffmpeg steps overlap). Captures drive the one simulator / one Chrome: always one at a time.
  */
-export const DEFAULT_LIMITS: Record<Kind, number> = { render: 2, ingest: 2, generate: 3, capture: 1, cutout: 1 };
+export const DEFAULT_LIMITS: Record<Kind, number> = { render: 2, ingest: 2, generate: 3, capture: 1, cutout: 2, prepare: 2 };
 /** Per project: one render at a time (they share the project's segment cache). */
 export const PER_PROJECT: Partial<Record<Kind, number>> = { render: 1 };
 

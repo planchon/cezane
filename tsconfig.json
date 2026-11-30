@@ -15,5 +15,5 @@
     "resolveJsonModule": true,
     "types": ["bun"]
   },
-  "include": ["packages/*/src", "packages/app/electron"]
+  "include": ["packages/*/src", "packages/app/electron", "bench"]
 }

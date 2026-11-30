@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Asset, Clip, Montage, RenderFailure, Version } from "@cezane/core";
+import { type Asset, type Clip, type ExportRecord, type Montage, previewFile, type RenderFailure } from "@cezane/core";
 import { CACHE_DIR, tailOf } from "@cezane/engine";
 
 /**
@@ -42,11 +42,14 @@ export function clipsUsing(m: Montage, assetIds: string[]): Clip[] {
   });
 }
 
-/** The cached files a render reads for an asset (undefined: never made). */
+/**
+ * The cached files the player and an export read for an asset (undefined: never made). An export
+ * also needs the full-resolution copy, made from the original file when it is not there.
+ */
 function renderFiles(a: Asset): (string | undefined)[] {
   if (a.kind === "audio") return [a.derived.audio];
   if (a.kind === "image") return [a.derived.normalized];
-  return a.hasAudio ? [a.derived.normalized, a.derived.audio] : [a.derived.normalized];
+  return a.hasAudio ? [previewFile(a), a.derived.audio] : [previewFile(a)];
 }
 
 const cacheOk = (a: Asset) => renderFiles(a).every((f) => f && existsSync(join(CACHE_DIR, a.hash, f)));
@@ -82,39 +85,36 @@ export function classifyFailure(o: { error: unknown; missing?: Pick<Asset, "id" 
     return { kind: "missing", message: o.error.message, assetIds: o.error.assetIds, logTail };
   if (o.missing?.length) return { kind: "missing", message: missingMessage(o.missing), assetIds: o.missing.map((a) => a.id), logTail };
   if (o.interrupted || (o.error instanceof RenderFailureError && o.error.kind === "interrupted") || /^(interrupted|cancelled)$/.test(raw.trim()))
-    return { kind: "interrupted", message: "Rendu interrompu : Cezane s'est fermé pendant le rendu.", logTail };
+    return { kind: "interrupted", message: "Export interrompu : Cezane s'est fermé pendant l'export.", logTail };
   const message = raw.trim().slice(0, 600) || "Erreur inconnue";
   return { kind: "technical", message, logTail, transient: looksTransient(`${raw}\n${logTail ?? ""}`) || undefined };
 }
 
-/** The render log of a version (.cezane/renders/<id>.log), its last `maxChars` characters. */
-export function readRenderLog(projectDir: string, versionId: string, maxChars = 64_000): string {
-  const p = join(projectDir, ".cezane/renders", `${versionId}.log`);
+/** Where the export log of a reel goes. */
+export const exportLogPath = (projectDir: string, montageId: string) => join(projectDir, ".cezane/exports", `${montageId}.log`);
+
+/** The export log of a reel (.cezane/exports/<montageId>.log), its last `maxChars` characters. */
+export function readRenderLog(projectDir: string, montageId: string, maxChars = 64_000): string {
+  const p = exportLogPath(projectDir, montageId);
   if (!existsSync(p)) return "";
   const text = readFileSync(p, "utf8");
   return text.length > maxChars ? text.slice(text.indexOf("\n", text.length - maxChars) + 1) : text;
 }
 
-/** A failure for a version saved before failures were classified (or interrupted by a restart). */
-export function legacyFailure(v: Pick<Version, "id" | "error">, projectDir: string, interrupted = false): RenderFailure {
-  const logTail = tailOf(readRenderLog(projectDir, v.id)) || undefined;
-  return classifyFailure({ error: interrupted ? "interrupted" : (v.error ?? ""), logTail });
-}
-
-/** The instruction given to Claude to repair a failed render. */
-export function repairPrompt(o: { version: Version; failure: RenderFailure; log: string; revisionNow: number }): string {
-  const { version: v, failure: f } = o;
+/** The instruction given to Claude to repair a failed export. */
+export function repairPrompt(o: { record: ExportRecord; failure: RenderFailure; log: string; revisionNow: number }): string {
+  const { record: v, failure: f } = o;
   const log = tailOf(o.log || f.logTail || "", 60, 4000);
   return [
-    `The render of version V${v.n} (${v.id}) failed. Repair the montage so that it renders.`,
+    `The export of the montage failed. Repair the montage so that it renders.`,
     `Error: ${f.message}`,
-    log ? `End of the render log:\n\`\`\`\n${log}\n\`\`\`` : "",
-    v.revision !== o.revisionNow ? `V${v.n} was rendered from revision ${v.revision}; the montage is now at revision ${o.revisionNow}.` : "",
+    log ? `End of the export log:\n\`\`\`\n${log}\n\`\`\`` : "",
+    v.revision !== o.revisionNow ? `The export was made from revision ${v.revision}; the montage is now at revision ${o.revisionNow}.` : "",
     "Steps:",
     "1. Call `overview`, then find the cause in the montage: the clip, graphic, asset, props, frame range or setting (grade, LUT…) the error points to.",
     "2. Fix it with the cezane tools (`edit`…), changing as little as possible. Leave the rest of the montage as it is.",
     "3. If the montage is not the cause (the error looks like a crash or comes from the machine), change nothing and say so.",
-    "Do not call `render`: Cezane re-renders the reel as soon as you finish.",
+    "Do not call `render`: Cezane exports the reel again as soon as you finish.",
     "End with one or two sentences in French: the cause, and what you changed.",
   ]
     .filter(Boolean)

@@ -1,4 +1,4 @@
-import type { ReelSummary, Version } from "@cezane/core";
+import type { ExportRecord, ReelSummary } from "@cezane/core";
 import { ChartGantt, Check, ChevronDown, Images, Loader2, Palette, Pencil, Plus, Send } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useApp, type View } from "../store";
@@ -59,9 +59,9 @@ export function ReelPicker() {
   const { state } = useApp();
   const { open, setOpen, ref } = usePopover();
   if (!state) return null;
-  const reels: Pick<ReelSummary, "id" | "name" | "lastVersion" | "versions">[] = state.reels?.length
-    ? state.reels
-    : (state.project.montages.length ? state.project.montages : [state.montage]).map((m) => ({ id: m.id, name: m.name, versions: -1 }));
+  const reels: (Pick<ReelSummary, "id" | "name" | "lastExport"> & { known?: boolean })[] = state.reels?.length
+    ? state.reels.map((r) => ({ ...r, known: true }))
+    : (state.project.montages.length ? state.project.montages : [state.montage]).map((m) => ({ id: m.id, name: m.name }));
   const current = state.montage;
   const n = reels.length;
   const claudeOn = state.claude.running ? (state.claude.montageId ?? current.id) : undefined;
@@ -82,7 +82,7 @@ export function ReelPicker() {
         <div className="pop menu reelmenu" role="menu" style={{ top: 44, left: 0 }}>
           {reels.map((r) => {
             const on = r.id === current.id;
-            const info = r.versions < 0 ? "" : r.lastVersion ? `V${r.lastVersion.n}` : "Rushes";
+            const info = !r.known ? "" : r.lastExport?.status === "ready" ? (r.lastExport.upToDate ? "exporté" : "modifié") : "";
             return (
               <button key={r.id} role="menuitemradio" aria-checked={on} className="menu-item" onClick={() => run(() => !on && selectReel(r.id))}>
                 <span className="chk">{on && <Check size={12} />}</span>
@@ -111,65 +111,25 @@ export function ReelPicker() {
   );
 }
 
-// ───────────────────────── version ─────────────────────────
+// ───────────────────────── export ─────────────────────────
 
-/** "il y a 10 min", the render progress, or the failure. */
-export function versionWhen(v: Version): string {
-  if (v.status === "rendering") return `rendu ${Math.round(v.progress * 100)} %`;
-  if (v.status === "error") return failureLabel(v);
-  return relTime(v.createdAt);
+/** Where the export of the reel stands: "Exporté · à jour", "modifié depuis l'export", the progress, the failure. */
+export function exportWhen(e: ExportRecord | undefined, revision: number | undefined): string {
+  if (!e) return "Pas encore exporté";
+  if (e.status === "rendering") return `Export ${Math.round(e.progress * 100)} %`;
+  if (e.status === "error") return failureLabel(e);
+  return e.revision === revision ? `Exporté ${relTime(e.createdAt)} · à jour` : `Exporté ${relTime(e.createdAt)} · modifié depuis`;
 }
 
-/** "V2 · il y a 10 min ▾": picks the displayed version (shared by the right panel and Export). */
-export function VersionPicker({ align = "left", empty = "Aucune version" }: { align?: "left" | "right"; empty?: ReactNode }) {
-  const { state, version, setUi } = useApp();
-  const { open, setOpen, ref } = usePopover();
-  const versions = state?.versions ?? [];
-  if (!version) return <span className="btn" aria-disabled="true">{empty}</span>;
+/** The export status, in the right panel's head: opens the Export view. */
+export function ExportStatus() {
+  const { state, setUi } = useApp();
+  if (!state) return null;
+  const e = state.export;
   return (
-    <div className="vpick" ref={ref}>
-      <button className={`btn ${open ? "open" : ""}`} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title={version.summary || undefined}>
-        V{version.n}
-        <span className="c2 when">{versionWhen(version)}</span>
-        <ChevronDown size={12} />
-      </button>
-      {open && (
-        <div className="pop menu vmenu scroll" role="menu" style={{ top: 28, [align]: 0 }}>
-          {[...versions].reverse().map((v) => {
-            const on = v.id === version.id;
-            return (
-              <button
-                key={v.id}
-                role="menuitemradio"
-                aria-checked={on}
-                className="menu-item tall"
-                onClick={() => {
-                  setUi({ versionId: v.id, compareId: undefined });
-                  setOpen(false);
-                }}
-              >
-                <span className="chk">{on && <Check size={12} />}</span>
-                <span className="vtxt">
-                  <span className="vrow">
-                    <span className="s">V{v.n}</span>
-                    <span className="c2">
-                      {v.status === "rendering" && <Loader2 size={10} className="spin" />} {versionWhen(v)}
-                      {v.status === "ready" ? ` · ${clockShort(v.durationFrames, v.fps)}` : ""}
-                    </span>
-                    {v.status === "error" && (
-                      <span className="fail-chip" title="Voir pourquoi le rendu a échoué et le réparer">
-                        Réparer
-                      </span>
-                    )}
-                    <span className={`c2 by ${v.author === "claude" ? "cl" : ""}`}>{v.author === "claude" ? "Claude" : "Toi"}</span>
-                  </span>
-                  {v.summary && <span className="c2 sum">{v.summary}</span>}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </div>
+    <button className={`btn ghost ${e?.status === "error" ? "err" : ""}`} onClick={() => setUi({ view: "export" })} title="Voir l'export">
+      {e?.status === "rendering" && <Loader2 size={12} className="spin" />}
+      <span className="c2 ell">{exportWhen(e, state.revision)}</span>
+    </button>
   );
 }

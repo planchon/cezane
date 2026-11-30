@@ -3,8 +3,8 @@
 # Cezane
 
 Un éditeur vidéo pour Mac piloté par Claude, pour créer des vidéos verticales rapidement. Tu donnes
-des rushes et des consignes, Claude monte avec des outils typés, tu relis le rendu final et tu
-commentes directement dessus ; Claude corrige et une nouvelle version sort.
+des rushes et des consignes, Claude monte avec des outils typés, tu regardes le montage en direct
+dans l'app et tu commentes directement dessus ; Claude corrige et tu vois le résultat tout de suite.
 
 > Version de test (0.1). Mac Apple Silicon uniquement. L'app n'est pas notarisée par Apple : voir
 > [Premier lancement](#premier-lancement).
@@ -83,7 +83,7 @@ bun run cezane projects                                  # liste les projets (id
 bun run cezane import <fichiers…> [--capture ios|web --target T]
 bun run cezane tool <outil> '<json>' [--out image.jpg]   # appelle un outil MCP comme Claude
 bun run cezane edit '<ops json>' [--reason r]
-bun run cezane render [résumé]                            # rend une version et attend
+bun run cezane export                                     # exporte le montage dans Exports/ et attend
 bun run cezane send [ids…]                                # envoie les commentaires à Claude
 bun run cezane agent "<consigne>"                         # Claude travaille sur le projet
 bun run cezane state
@@ -99,10 +99,10 @@ dossiers Finder et routes : [archi/projets.md](archi/projets.md).
 
 | Dossier | Rôle |
 |---|---|
-| `packages/core` | modèles Zod (projet, montage, commentaires, versions), opérations d'édition, segments, résumé |
+| `packages/core` | modèles Zod (projet, montage, commentaires, exports), opérations d'édition, segments, résumé |
 | `packages/engine` | ingestion ffmpeg/whisper, mixage audio, rendu par segments, look, détourage, capture, génération |
 | `packages/remotion` | composition `Timeline`, grille `Look`, bibliothèque de motion design, worker de rendu |
-| `packages/server` | stockage du projet (révisions, versions), API HTTP + SSE, outils MCP, boucle Claude, CLI |
+| `packages/server` | stockage du projet (révisions, exports, conversations de Claude, mémoire), API HTTP + SSE, outils MCP, boucle Claude, CLI |
 | `packages/app` | interface Electron + React (montage, canvas tldraw, commentaires, activité de Claude) |
 | `native/vision` | helper Swift : détourage de personne avec Apple Vision |
 | `assets/brand` | icône, logo et images d'ambiance façon Cézanne, générés avec Codex |
@@ -110,14 +110,14 @@ dossiers Finder et routes : [archi/projets.md](archi/projets.md).
 
 ## Les projets de démo
 
-Chaque projet versionne ses documents (`cezane.json`, montage, canvas, commentaires, versions) ;
+Chaque projet versionne ses documents (`cezane.json`, montage, canvas, commentaires) ;
 les médias et les caches ne sont pas dans git. Les scripts de `demo/scripts/` reconstruisent les
 montages Rewind et Dax depuis un serveur lancé sur le projet.
 
 - `demo/cezane-demo` : toutes les fonctionnalités (montage par Claude, coupe des silences,
   accroche native, sous-titres, texte derrière la personne, green screen, b-roll, scènes de
-  capture avec curseur, musique sous la voix, canvas avec génération Codex et Claude, versions et
-  commentaires corrigés).
+  capture avec curseur, musique sous la voix, canvas avec génération Codex et Claude, commentaires
+  traités).
 - `demo/rewind` : vidéo de docs de Rewind en 16:9 (captures web dans une fenêtre, curseur,
   loupe, poussée de caméra), sans voix, musique tendance.
 - `demo/dax` : vidéo d'onboarding de Dax en vertical (captures du simulateur iOS dans un iPhone,

@@ -46,6 +46,7 @@ const proxy = {
   "/api": { target: SERVER },
   "/files": { target: SERVER },
   "/brand": { target: SERVER },
+  "/remotion-public": { target: SERVER },
 };
 
 export default defineConfig({

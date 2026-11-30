@@ -1,72 +1,107 @@
-import { copyFileSync, existsSync, mkdirSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   type Anchor,
   type Asset,
   type ClaudeEvent,
   type Comment,
+  type CutoutPiece,
+  type ExportRecord,
+  type FrameRange,
   type GenerateRequest,
   type Job,
+  type MediaClip,
   type Montage,
   type Op,
+  type PreviewProps,
   type ReelSummary,
   type ServerEvent,
   type ServerState,
+  type SessionChanges,
   type TextAction,
-  type Version,
   applyOps,
+  busOf,
+  changedPassages,
   contentAnchorAt,
-  cutoutAssets,
+  cutoutNeeds,
+  cutoutPassages,
   effectiveGrade,
-  gradeFileKey,
   montageDuration,
+  needTimeAt,
   newId,
+  overview,
   phrasesText,
+  pieceCovering,
+  previewFile,
+  stableStringify,
+  takeGroups,
   takesToSearch,
   textDoc,
   textOps,
+  userChangesSince,
 } from "@cezane/core";
 import {
-  CACHE_DIR,
   cacheDir,
   captionsOps,
   captureIos,
   captureSlug,
   captureWeb,
+  codeVersions,
   counterName,
-  CUTOUT_VERSION,
-  cutout,
+  cutoutPieces,
+  cutoutPiece,
+  ensureFullRes,
+  ensureVoice,
   eventsPath,
   ffmpeg,
   FOLDERS,
-  gradeAsset,
   generate as runGenerate,
   ingest,
+  lutContents,
+  lutHash,
+  lutPath,
   nfc,
   probe,
   promptSlug,
   RenderLog,
+  renderAssets,
   renderLog,
   type RenderWorker,
   renderMontage,
   safeFileName,
+  sha256,
   sha256File,
+  still,
+  timelineWords,
+  transcriptLines,
   uniqueName,
   WATCHED_FOLDERS,
   type WebAction,
   withRenderLog,
 } from "@cezane/engine";
-import { ClaudeRunner, TAKES_GUIDE } from "./claude";
+import { ClaudeRunner, newConversationId, TAKES_GUIDE } from "./claude";
+import { memoryPrompt } from "./memory";
 import { cliSettings, decide, describeRequest, type PermissionContext, requestExample, SettingsStore } from "./permissions";
-import { checkAssets, classifyFailure, clipsUsing, legacyFailure, missingMessage, readRenderLog, RenderFailureError, repairPrompt, usedAssets } from "./failures";
+import { checkAssets, classifyFailure, clipsUsing, exportLogPath, missingMessage, readRenderLog, RenderFailureError, repairPrompt, usedAssets } from "./failures";
 import { Jobs, type Scheduler } from "./jobs";
-import { exportRender, fileNameFor, folderFor, linkOrCopy, readableName, reelSlug } from "./layout";
+import { fileNameFor, folderFor, linkOrCopy, readableName, reelSlug } from "./layout";
 import { FolderSync } from "./library";
+import { commentDossier } from "./mcp";
 import { reelSummaries } from "./reels";
-import { now, type ProjectStore } from "./store";
+import { type Conversation, now, type ProjectStore } from "./store";
 import { FolderWatcher } from "./watcher";
 
 type Listener = (e: ServerEvent) => void;
+
+/**
+ * One request to Claude in the reel's conversation: comments, an instruction from the Claude tab
+ * (with where the user is looking), or the repair of a failed export. Kept to send it again in a new
+ * conversation when the old one cannot be resumed.
+ */
+/** An editing session with Claude ends after this long without a send. */
+const SESSION_GAP_MS = 60 * 60_000;
+
+type Send = { instruction: string; task: string; request?: string; reelId: string; commentIds: string[]; look?: { frame: number; clipId?: string } };
 type PermissionWaiter = { resolve: (r: { allow: boolean; message?: string }) => void; always?: { rules: string[]; example?: string } };
 
 /** What a project shares with the others: the HTTP port, the job scheduler, the render worker. */
@@ -114,7 +149,11 @@ export class Cezane {
   private importing = new Set<string>();
   private ingests = new Map<string, Promise<Job>>();
   /** The running Claude session: its reel (pinned when it started), the comments it handles, the revision it started from. */
-  private session?: { montageId: string; comments: string[]; fromRevision: number; render: boolean; repair?: string; takes?: string[] };
+  private session?: { montageId: string; comments: string[]; fromRevision: number; task?: string; repair?: string; takes?: string[]; send?: Send; conversationId?: string };
+  /** The activity of each editing session (by conversation id), also kept in .cezane/conversations/<id>.jsonl. */
+  private logs = new Map<string, ClaudeEvent[]>();
+  /** Events kept in an editing session's history (the others, outside any session, are shown apart). */
+  private inSession = new WeakSet<ClaudeEvent>();
   private takesTimer?: ReturnType<typeof setTimeout>;
   private takesTried = new Set<string>(); // reel + sources already given to Claude for repeated takes (no retry loop)
 
@@ -131,8 +170,8 @@ export class Cezane {
       dir: store.dir,
       mcpUrl: `${this.baseUrl}/api/p/${encodeURIComponent(ctx.id)}/mcp`,
       model: store.project.settings.claudeModel,
-      onEvent: (event) => this.broadcast({ type: "claude", event }),
-      onEnd: (ok) => void this.onClaudeEnd(ok),
+      onEvent: (event) => this.onClaudeEvent(event),
+      onEnd: (ok, info) => void this.onClaudeEnd(ok, info),
       settings: () => cliSettings(this.settings.permissions(), this.permissionContext()),
     });
     this.sync = new FolderSync(this);
@@ -153,6 +192,7 @@ export class Cezane {
 
   /** Stops the watcher and Claude, cancels the project's jobs (project closed or server stopping). */
   close() {
+    clearTimeout(this.prepTimer);
     this.watcher?.stop();
     this.claude.stop();
     this.ctx.scheduler.cancelProject(this.id);
@@ -200,8 +240,20 @@ export class Cezane {
     await this.ingests.get(assetId);
   }
 
+  /**
+   * Resolves when the asset has these derived files, or when its ingestion is over (whatever it made).
+   * Tools wait for what they need instead of failing: `transcript` for the transcript, `look` for the proxy.
+   */
+  async waitDerived(assetId: string, need: (a: Asset) => boolean) {
+    for (;;) {
+      const a = this.store.asset(assetId);
+      if (!a || need(a) || !this.ingests.has(assetId)) return;
+      await Bun.sleep(200);
+    }
+  }
+
   /** Shows a project file in the Finder (`open -R`). Nothing: the project folder itself. */
-  reveal(target: { path?: string; assetId?: string; versionId?: string } = {}): string {
+  reveal(target: { path?: string; assetId?: string; export?: string } = {}): string {
     const s = this.store;
     const fail = (status: number, msg: string) => Object.assign(new Error(msg), { status });
     let rel = target.path ?? "";
@@ -209,10 +261,9 @@ export class Cezane {
       const a = s.asset(target.assetId);
       if (!a) throw fail(404, `unknown asset ${target.assetId}`);
       rel = a.file;
-    } else if (target.versionId) {
-      const v = s.versions.find((x) => x.id === target.versionId);
-      const file = v?.exportFile && existsSync(s.path(v.exportFile)) ? v.exportFile : v?.file;
-      if (!file) throw fail(404, `no render for ${target.versionId}`);
+    } else if (target.export) {
+      const file = s.exports[s.reelOf(target.export)]?.file;
+      if (!file) throw fail(404, `no export for ${target.export}`);
       rel = file;
     }
     const root = resolve(s.dir);
@@ -234,6 +285,7 @@ export class Cezane {
   }
   changed() {
     this.scheduleTakes();
+    this.schedulePrepare();
     clearTimeout(this.stateTimer);
     this.stateTimer = setTimeout(() => {
       this.broadcast({ type: "state", state: this.state() });
@@ -245,27 +297,33 @@ export class Cezane {
     this.broadcast({ type: "files", projectId: this.id });
   }
 
-  /** The project as the UI sees it: the selected reel (montage, revision, versions, comments) and the list of reels. */
+  /** The project as the UI sees it: the selected reel (montage, revision, comments, export) and the list of reels. */
   state(): ServerState {
     const s = this.store;
     const running = this.claude.running;
+    const m = s.montage;
     return {
       projectId: this.id,
       dir: s.dir,
       project: s.project,
-      montage: s.montage,
+      montage: m,
       revision: s.revision,
-      comments: s.reelComments(),
-      versions: s.reelVersions(),
+      comments: s.reelComments().filter((c) => c.status !== "done"), // handled ones leave the app (Claude keeps them)
+      export: s.exports[s.activeId],
+      session: running && this.session?.montageId === s.activeId ? undefined : this.sessionChanges(),
+      previewKey: this.previewKey(m),
+      preparing: this.preparing(m),
       jobs: this.jobs.list,
       claude: {
         running,
         task: this.claude.task,
         startedAt: this.claude.startedAt,
         model: s.project.settings.claudeModel,
+        takesModel: s.project.settings.takesModel ?? s.project.settings.claudeModel,
         montageId: running ? this.session?.montageId : undefined,
         repairing: running ? this.session?.repair : undefined,
         takes: running && this.session?.takes ? true : undefined,
+        conversation: ((c) => c && { startedAt: c.startedAt, sends: c.sends })(this.editingSession(s.activeId)),
       },
       reels: this.reels(),
     };
@@ -277,9 +335,10 @@ export class Cezane {
       projectId: this.id,
       dir: s.dir,
       project: s.project,
-      versions: s.versions,
+      exports: s.exports,
       comments: s.comments,
       montage: (id) => s.montages().find((m) => m.id === id),
+      revision: (id) => (s.project.montages.some((m) => m.id === id) ? s.reel(id).revision : undefined),
       activeId: s.activeId,
       claudeOn: this.claude.running ? this.session?.montageId : undefined,
     });
@@ -381,7 +440,13 @@ export class Cezane {
         out.push(asset);
         const job = this.jobs.add("ingest", `Import · ${asset.name}`, async (update) => {
           try {
-            const patch = await ingest(asset, dest, info, (p, label) => update(p, `${label} · ${asset.name}`));
+            // Each derived file is published as soon as it exists: the transcript before the image, the proxy first.
+            const patch = await ingest(asset, dest, info, (p, label) => update(p, `${label} · ${asset.name}`), {
+              onDerived: (d) => {
+                s.updateAsset(asset.id, d);
+                this.changed();
+              },
+            });
             s.updateAsset(asset.id, patch);
           } catch (e) {
             s.updateAsset(asset.id, { status: "error", error: e instanceof Error ? e.message : String(e) });
@@ -446,142 +511,279 @@ export class Cezane {
     });
   }
 
-  // ───── rendering ─────
+  // ───── the player, preparation, export ─────
 
   private renderEnv() {
     return { worker: this.worker, projectDir: this.store.dir, assets: this.store.assetMap(), baseUrl: this.baseUrl };
   }
 
-  /**
-   * Makes sure the person cutouts used by the montage exist (cutout clips and the main track under
-   * `behind` graphics), with their subject track. Computed once per source.
-   */
-  async ensureCutouts(update: (p: number, label?: string) => void = () => {}, montage: Montage = this.store.montage) {
-    for (const id of cutoutAssets(montage)) {
-      const a = this.store.asset(id);
-      if (!a || a.kind !== "video" || (a.derived.cutout?.startsWith(`cutout-v${CUTOUT_VERSION}-`) && a.derived.subject)) continue;
-      const r = await cutout(a, (p) => update(p * 0.3, `Détourage · ${a.name}`));
-      this.store.updateAsset(id, { derived: { cutout: r.cutout, subject: r.subject } });
-    }
+  /** What the segment keys and the session highlights depend on, besides the montage. */
+  private segmentCtx(m: Montage) {
+    const assets = this.store.assetMap();
+    const code = this.codeVersions();
+    return {
+      assetHash: (id: string) => assets.get(id)?.hash ?? `missing:${id}`,
+      componentVersion: code.component,
+      renderVersion: code.render,
+      cutoutHash: (id: string) => `${assets.get(id)?.hash}:cutout`,
+      gradeOf: (c: MediaClip) => {
+        const a = assets.get(c.assetId);
+        const g = a && effectiveGrade(c, m.settings, a.provenance.type === "import");
+        if (!g) return null;
+        const path = lutPath(g.lut, this.store.dir);
+        return `${path ? lutHash(path) : g.lut}@${g.intensity}:${g.vignette}`;
+      },
+    };
+  }
+  private code?: { at: number; v: ReturnType<typeof codeVersions> };
+  private codeVersions() {
+    if (!this.code || Date.now() - this.code.at > 5000) this.code = { at: Date.now(), v: codeVersions() };
+    return this.code.v;
   }
 
-  /** Makes sure the graded copies (LUT) of the footage used by the montage exist, video and cutout. */
-  async ensureGrades(update: (p: number, label?: string) => void = () => {}, montage: Montage = this.store.montage) {
-    const m = montage;
+  /** What the player needs besides the montage: proxies, cutout pieces, voices, LUTs. Relative URLs: the app is served by this server. */
+  previewProps(reelId = this.store.activeId): PreviewProps {
+    const m = this.store.reel(reelId).montage;
+    return { assets: renderAssets(m, { assets: this.store.assetMap(), baseUrl: "" }, "preview"), luts: lutContents(m, this.store.dir) };
+  }
+
+  /** Changes when the player's assets or LUTs change: the app then fetches the preview props again. */
+  private previewKey(m: Montage): string {
+    const d = this.store.project.assets.map((a) => [a.id, a.width, a.height, a.derived.proxy, a.derived.normalized, a.derived.audio, a.derived.voices, a.derived.cutouts, a.derived.cutout, a.derived.subject, a.derived.analysis]);
+    const luts = [m.settings.grade?.lut, ...m.tracks.flatMap((t) => t.clips.map((c) => (c.type === "media" ? c.grade?.lut : undefined)))].filter((x): x is string => Boolean(x && x !== "none"));
+    const lutIds = [...new Set(luts)].map((n) => {
+      const p = lutPath(n, this.store.dir);
+      return `${n}:${p ? lutHash(p) : "?"}`;
+    });
+    return sha256(stableStringify({ d, voice: m.audio.voice, lutIds })).slice(0, 16);
+  }
+
+  /** Clips whose sources the player does not have yet (proxy, cutout, voice): shown as is meanwhile. */
+  private preparing(m: Montage): string[] {
+    const out = new Set<string>();
+    const preset = m.audio.voice;
     for (const t of m.tracks)
       for (const c of t.clips) {
         if (c.type !== "media") continue;
         const a = this.store.asset(c.assetId);
-        if (!a || a.kind === "audio") continue;
-        const g = effectiveGrade(c, m.settings, a.provenance.type === "import");
-        if (!g) continue;
-        const key = gradeFileKey(g);
-        const have = a.derived.graded?.[key];
-        const cutoutOk = !a.derived.cutout || have?.cutout?.includes(a.derived.cutout.replace(/\.webm$/, ""));
-        if (have && cutoutOk && existsSync(join(CACHE_DIR, a.hash, have.file))) continue;
-        update(0, `Étalonnage · ${a.name} · ${g.lut}`);
-        const r = await gradeAsset(a, g, this.store.dir);
-        this.store.updateAsset(a.id, { derived: { graded: { ...(a.derived.graded ?? {}), [key]: r } } });
+        if (!a) continue;
+        if (a.kind === "video" && !previewFile(a)) out.add(c.id);
+        if (preset !== "none" && !t.muted && busOf(t) === "voice" && a.derived.audio && !a.derived.voices?.[preset]) out.add(c.id);
       }
+    for (const n of cutoutNeeds(m)) {
+      const a = this.store.asset(n.assetId);
+      if (a?.kind === "video" && !pieceCovering(cutoutPieces(a), n.start, n.end)) out.add(n.clipId);
+    }
+    return [...out];
+  }
+
+  private prepTimer?: ReturnType<typeof setTimeout>;
+  private prepping = new Set<string>();
+
+  /** After a change, or when someone looks at the project: prepares in the background what the player lacks for the selected reel. */
+  schedulePrepare() {
+    // Coalesced, never pushed back: a client polling the state must not keep it from running.
+    if (this.prepTimer) return;
+    this.prepTimer = setTimeout(() => {
+      this.prepTimer = undefined;
+      try {
+        this.prepare(this.store.reel().montage);
+      } catch (e) {
+        console.error(`[prepare] ${this.id}: ${e instanceof Error ? e.message : e}`);
+      }
+    }, 250);
+  }
+
+  /** Cutouts on the proxy (only the passages the montage shows) and the voice through its chain. */
+  private prepare(m: Montage) {
+    const s = this.store;
+    const preset = m.audio.voice;
+    if (preset !== "none")
+      for (const a of this.voiceAssets(m))
+        if (!a.derived.voices?.[preset])
+          this.background(`voice:${a.id}:${preset}`, "prepare", `Voix · ${a.name}`, async (update) => {
+            const f = await ensureVoice(a, preset, (p) => update(p));
+            const cur = s.asset(a.id);
+            if (f && cur) s.updateAsset(a.id, { derived: { voices: { ...(cur.derived.voices ?? {}), [preset]: f } } });
+          });
+    for (const [assetId, needs] of groupBy(cutoutNeeds(m), (n) => n.assetId)) {
+      const a = s.asset(assetId);
+      if (!a || a.kind !== "video" || !previewFile(a)) continue;
+      const missing = needs.filter((n) => !pieceCovering(cutoutPieces(a), n.start, n.end));
+      for (const span of cutoutPassages(missing, a.duration))
+        this.background(`cutout:${a.id}:${span.start}-${span.end}`, "cutout", `Détourage · ${a.name}`, (update) => this.cutPiece(a.id, span, "proxy", update));
+    }
+  }
+
+  /** A background job, once per key while it runs. */
+  private background(key: string, kind: Job["kind"], label: string, run: (update: (p: number, label?: string) => void) => Promise<void>) {
+    if (this.prepping.has(key)) return;
+    this.prepping.add(key);
+    void this.jobs
+      .add(kind, label, async (update) => {
+        await run(update);
+      })
+      .catch((e) => console.error(`[prepare] ${label}: ${e instanceof Error ? e.message : e}`))
+      .finally(() => {
+        this.prepping.delete(key);
+        this.changed();
+      });
+  }
+
+  /** The assets heard on the voice bus (their sound goes through the voice chain). */
+  private voiceAssets(m: Montage): Asset[] {
+    const ids = new Set<string>();
+    for (const t of m.tracks) if (!t.muted && busOf(t) === "voice") for (const c of t.clips) if (c.type === "media" && !c.muted) ids.add(c.assetId);
+    return [...ids].map((id) => this.store.asset(id)).filter((a): a is Asset => Boolean(a?.derived.audio));
+  }
+
+  /** Cuts out one passage and records the piece on the asset (pieces it covers are dropped). */
+  private async cutPiece(assetId: string, span: { start: number; end: number }, res: CutoutPiece["res"], update: (p: number, label?: string) => void) {
+    const a = this.store.asset(assetId);
+    if (!a) return;
+    const r = await cutoutPiece(a, span, res, (p) => update(p));
+    const cur = this.store.asset(assetId)!;
+    const kept = (cur.derived.cutouts ?? []).filter((p) => p.file !== r.piece.file && !(p.res === r.piece.res && p.start >= r.piece.start - 1e-3 && p.end <= r.piece.end + 1e-3));
+    this.store.updateAsset(assetId, { derived: { cutouts: [...kept, r.piece], subject: r.subject } });
+    this.changed();
   }
 
   /**
-   * Renders a reel (the selected one by default) as a new version (V1, V2… per reel; ids stay unique
-   * in the project). Only changed segments are rendered.
+   * For `look` and comment snapshots: the cutouts of just the frames shown, at proxy size (Vision on
+   * a frame is almost instant), when the montage's passages are not cut out yet.
    */
-  renderVersion(author: Version["author"], summary: string, commentIds: string[] = [], reelId = this.store.activeId): Version {
+  async ensureCutoutsAt(m: Montage, frames: number[]) {
+    const fps = m.settings.fps;
+    for (const n of cutoutNeeds(m)) {
+      const a = this.store.asset(n.assetId);
+      if (!a || a.kind !== "video" || !previewFile(a)) continue;
+      for (const f of frames) {
+        if (f < n.from || f >= n.to) continue;
+        const t = needTimeAt(n, f, fps);
+        if (pieceCovering(cutoutPieces(this.store.asset(a.id)!), t, t + 1 / fps)) continue;
+        await this.cutPiece(a.id, { start: t, end: t + 1 / fps }, "proxy", () => {});
+      }
+    }
+  }
+
+  /** An export's cutouts, in full resolution: only the passages the montage shows. */
+  private async ensureCutoutsFull(m: Montage, update: (p: number, label?: string) => void) {
+    for (const [assetId, needs] of groupBy(cutoutNeeds(m), (n) => n.assetId)) {
+      const a = this.store.asset(assetId);
+      if (!a || a.kind !== "video") continue;
+      const missing = needs.filter((n) => !pieceCovering(cutoutPieces(a), n.start, n.end, "full"));
+      for (const span of cutoutPassages(missing, a.duration)) await this.cutPiece(a.id, span, "full", (p) => update(p * 0.3, `Détourage · ${a.name}`));
+    }
+  }
+
+  /** An export's voices: each voice rush through the montage's chain, once. */
+  private async ensureVoices(m: Montage, update: (p: number, label?: string) => void) {
+    const preset = m.audio.voice;
+    if (preset === "none") return;
+    for (const a of this.voiceAssets(m)) {
+      if (a.derived.voices?.[preset]) continue;
+      const f = await ensureVoice(a, preset, (p) => update(p * 0.1, `Voix · ${a.name}`));
+      if (f) this.store.updateAsset(a.id, { derived: { voices: { ...(this.store.asset(a.id)!.derived.voices ?? {}), [preset]: f } } });
+    }
+  }
+
+  /** An export's full-resolution copies, made the first time from the original files. */
+  private async ensureFullRes(m: Montage, update: (p: number, label?: string) => void) {
+    const s = this.store;
+    for (const a of usedAssets(m, s.project.assets)) {
+      if (a.kind !== "video" || a.derived.normalized) continue;
+      if (!existsSync(s.path(a.file))) {
+        renderLog()?.line(`Copie pleine résolution impossible pour ${a.file} (fichier absent) : l'export utilise la petite copie`);
+        continue;
+      }
+      s.updateAsset(a.id, await ensureFullRes(a, s.path(a.file), (p) => update(p * 0.3, `Pleine résolution · ${a.name}`)));
+    }
+  }
+
+  /**
+   * Exports a reel (the selected one by default) into Exports/<reel>.mp4, over the previous export.
+   * Only the segments that changed since then are rendered again.
+   */
+  exportReel(reelId = this.store.activeId): ExportRecord {
     const s = this.store;
     const reel = s.reel(reelId);
-    const { id, n } = s.nextVersion(reelId);
-    const montageFile = join(".cezane/versions", `${id}.montage.json`);
-    writeFileSync(s.path(montageFile), JSON.stringify(reel.montage, null, 2));
-    const version: Version = {
-      id,
-      n,
+    const prev = s.exports[reel.id];
+    if (prev?.status === "rendering") return prev;
+    const record: ExportRecord = {
       montageId: reel.id,
-      revision: reel.revision,
-      author,
-      summary,
       status: "rendering",
       progress: 0,
-      montageFile,
+      revision: reel.revision,
+      file: prev?.file,
+      poster: prev?.poster,
       durationFrames: montageDuration(reel.montage),
       fps: reel.montage.settings.fps,
-      changed: [],
-      comments: commentIds,
-      segmentKeys: [],
+      segmentKeys: prev?.segmentKeys ?? [],
       createdAt: now(),
     };
-    s.versions.push(version);
-    s.saveVersions();
-    this.queueRender(version, reel.montage);
+    s.exports[reel.id] = record;
+    s.saveExports();
+    this.queueExport(record, structuredClone(reel.montage));
     this.changed();
-    return version;
+    return record;
   }
 
-  /**
-   * Renders a version (a new one, or a failed one again) through the scheduler. What the render
-   * prints goes to .cezane/renders/<id>.log; a failure is classified and kept on the version.
-   */
-  private queueRender(version: Version, montage: Montage) {
+  /** The export job: what it prints goes to .cezane/exports/<montageId>.log; a failure is classified and kept. */
+  private queueExport(record: ExportRecord, montage: Montage) {
     const s = this.store;
-    const { id, n } = version;
-    const commentIds = version.comments;
-    const prev = [...s.reelVersions(s.reelOf(version.montageId))].reverse().find((v) => v.status === "ready" && v.id !== id);
-    const log = new RenderLog(s.path(".cezane/renders", `${id}.log`));
-    log.line(`Rendu V${n} (${id}) · révision ${version.revision} · ${now()}`);
+    const log = new RenderLog(exportLogPath(s.dir, record.montageId));
+    log.line(`Export · révision ${record.revision} · ${now()}`);
     log.flush();
     const job = this.jobs.add(
       "render",
-      `Rendu V${n}`,
+      "Export",
       (update) =>
         withRenderLog(log, async () => {
           try {
             await this.prepareAssets(montage, update);
-            await this.ensureCutouts(update, montage);
-            await this.ensureGrades(update, montage);
-            const env = this.renderEnv();
-            const file = join(".cezane/renders", `${id}.mp4`);
-            const r = await renderMontage(montage, env, s.path(file), prev?.segmentKeys ?? [], (p, label) => {
-              version.progress = p;
-              update(p, `Rendu V${n} · ${label}`);
+            await this.ensureFullRes(montage, update);
+            await this.ensureVoices(montage, update);
+            await this.ensureCutoutsFull(montage, update);
+            mkdirSync(s.path(".cezane/exports"), { recursive: true });
+            const tmp = s.path(".cezane/exports", `${record.montageId}.mp4`);
+            rmSync(tmp, { force: true });
+            const r = await renderMontage(montage, this.renderEnv(), tmp, record.segmentKeys, (p, label) => {
+              record.progress = p;
+              update(p, `Export · ${label}`);
             });
-            const poster = join(".cezane/renders", `${id}.jpg`);
-            await ffmpeg(["-ss", "0.5", "-i", s.path(file), "-frames:v", "1", "-vf", "scale=-2:640", "-q:v", "4", s.path(poster)]).catch(() => undefined);
-            Object.assign(version, { status: "ready", progress: 1, file, poster, changed: prev ? r.changed : [], segmentKeys: r.keys, renderSeconds: +r.seconds.toFixed(1) });
-            try {
-              version.exportFile = exportRender(s.dir, file, this.reelSlug(montage.id), n);
-              this.changedFiles();
-            } catch (e) {
-              console.error(`[export] ${id}: ${e instanceof Error ? e.message : e}`);
-            }
-            for (const c of s.comments) if (c.status === "fixed" && !c.fixedIn && commentIds.includes(c.id)) c.fixedIn = id;
-            s.saveComments();
+            mkdirSync(s.path(FOLDERS.exports), { recursive: true });
+            const file = `${FOLDERS.exports}/${safeFileName(`${this.reelSlug(montage.id)}.mp4`)}`;
+            this.claim(file);
+            renameSync(tmp, s.path(file));
+            const poster = join(".cezane/exports", `${record.montageId}.jpg`);
+            await ffmpeg(["-ss", "0.5", "-i", s.path(file), "-frames:v", "1", "-update", "1", "-vf", "scale=-2:640", "-q:v", "4", s.path(poster)]).catch(() => undefined);
+            Object.assign(record, { status: "ready", progress: 1, file, poster, segmentKeys: r.keys, renderSeconds: +r.seconds.toFixed(1), error: undefined, failure: undefined });
             log.line(`Terminé : ${r.rendered}/${r.total} segments en ${r.seconds.toFixed(1)} s`);
-            console.log(`[render] ${id}: ${r.rendered}/${r.total} segments in ${r.seconds.toFixed(1)}s`);
-            return { versionId: id };
+            console.log(`[export] ${record.montageId}: ${r.rendered}/${r.total} segments in ${r.seconds.toFixed(1)}s`);
+            this.changedFiles();
+            return { montageId: record.montageId };
           } catch (e) {
-            this.failVersion(version, e, montage, log);
+            this.failExport(record, e, montage, log);
             throw e;
           } finally {
             log.flush();
-            s.saveVersions();
+            s.saveExports();
           }
         }),
-      { montageId: version.montageId },
+      { montageId: record.montageId },
     );
-    // Cancelled before it started (project closed): this render is not coming.
+    // Cancelled before it started (project closed): this export is not coming.
     void job.then((j) => {
-      if (version.status !== "rendering") return;
-      this.failVersion(version, new RenderFailureError("interrupted", j.error ?? "cancelled"), montage, log);
+      if (record.status !== "rendering") return;
+      this.failExport(record, new RenderFailureError("interrupted", j.error ?? "cancelled"), montage, log);
       log.flush();
-      s.saveVersions();
+      s.saveExports();
       this.changed();
     });
   }
 
   /**
-   * Before a render: waits for the ingestion of the assets it uses, stops at once when a file is
+   * Before an export: waits for the ingestion of the assets it uses, stops at once when a file is
    * gone with its cache (only the user can bring it back), and rebuilds a cache that was cleared
    * from the original file.
    */
@@ -607,48 +809,33 @@ export class Cezane {
     }
   }
 
-  /** Marks a version failed, with the classified cause (see failures.ts). */
-  private failVersion(version: Version, e: unknown, montage: Montage, log: RenderLog) {
+  /** Marks an export failed, with the classified cause (see failures.ts). */
+  private failExport(record: ExportRecord, e: unknown, montage: Montage, log: RenderLog) {
     const s = this.store;
-    // A cause the render diagnosed itself needs no stack; anything else keeps it (for Claude and for us).
+    // A cause the export diagnosed itself needs no stack; anything else keeps it (for Claude and for us).
     log.line(`Erreur : ${e instanceof RenderFailureError || !(e instanceof Error) ? String(e instanceof Error ? e.message : e) : (e.stack ?? e.message)}`);
     const missing = e instanceof RenderFailureError ? [] : checkAssets(montage, s.project.assets, s.dir).missing;
     const failure = classifyFailure({ error: e, missing, logTail: log.tail() });
-    Object.assign(version, { status: "error", error: failure.message, failure });
-    console.error(`[render] ${version.id} failed (${failure.kind}): ${failure.message}`);
+    Object.assign(record, { status: "error", error: failure.message, failure });
+    console.error(`[export] ${record.montageId} failed (${failure.kind}): ${failure.message}`);
   }
 
-  private failedVersion(id: string): Version {
-    const v = this.store.versions.find((x) => x.id === id);
-    if (!v) throw Object.assign(new Error(`unknown version ${id}`), { status: 404 });
-    if (v.status !== "error") throw Object.assign(new Error(`V${v.n} has not failed`), { status: 409 });
-    return v;
-  }
-
-  /** Renders a failed version again, in place (same number, same frozen montage). */
-  retryVersion(id: string): Version {
-    const s = this.store;
-    const v = this.failedVersion(id);
-    const montage = s.versionMontage(id);
-    if (!montage) throw Object.assign(new Error(`V${v.n} has no montage`), { status: 404 });
-    Object.assign(v, { status: "rendering", progress: 0, error: undefined, failure: undefined, createdAt: now() });
-    s.saveVersions();
-    this.queueRender(v, montage);
-    this.changed();
-    return v;
+  private failedExport(reelId: string): ExportRecord {
+    const r = this.store.exports[reelId];
+    if (!r) throw Object.assign(new Error("no export"), { status: 404 });
+    if (r.status !== "error") throw Object.assign(new Error("the export has not failed"), { status: 409 });
+    return r;
   }
 
   /**
-   * Removes from the reel's current montage the clips that use these assets (default: the files the
-   * failed version could not find), as one revision. The UI then offers a new render.
+   * Removes from the reel's montage the clips that use these assets (default: the files the failed
+   * export could not find), as one revision. The UI then offers a new export.
    */
-  removeClipsOf(id: string, assetIds?: string[]): { removed: number; revision: number } {
+  removeClipsOf(reelId = this.store.activeId, assetIds?: string[]): { removed: number; revision: number } {
     const s = this.store;
-    const v = s.versions.find((x) => x.id === id);
-    if (!v) throw Object.assign(new Error(`unknown version ${id}`), { status: 404 });
-    const ids = assetIds?.length ? assetIds : (v.failure?.assetIds ?? []);
+    const ids = assetIds?.length ? assetIds : (s.exports[reelId]?.failure?.assetIds ?? []);
     if (!ids.length) throw Object.assign(new Error("no asset to remove"), { status: 400 });
-    const reel = s.reel(s.reelOf(v.montageId));
+    const reel = s.reel(reelId);
     const clips = clipsUsing(reel.montage, ids);
     if (!clips.length) return { removed: 0, revision: reel.revision };
     const names = ids.map((x) => s.asset(x)?.file.split("/").at(-1) ?? x).join(", ");
@@ -658,27 +845,24 @@ export class Cezane {
     return { removed: clips.length, revision: r.revision };
   }
 
-  /** The render log of a version (its end). */
-  versionLog(id: string): string {
-    const v = this.store.versions.find((x) => x.id === id);
-    if (!v) throw Object.assign(new Error(`unknown version ${id}`), { status: 404 });
-    return readRenderLog(this.store.dir, id) || v.failure?.logTail || "";
+  /** The export log of a reel (its end). */
+  exportLog(reelId = this.store.activeId): string {
+    return readRenderLog(this.store.dir, reelId) || this.store.exports[reelId]?.failure?.logTail || "";
   }
 
   /**
-   * Asks Claude to repair a failed render: a session on the version's reel, with the error and the
-   * end of the render log. When it ends, the reel is rendered again (a new version when Claude
-   * changed the montage, else this one again).
+   * Asks Claude to repair a failed export: a session on the reel, with the error and the end of the
+   * export log. When it ends, the reel is exported again.
    */
-  repairWithClaude(id: string) {
+  repairWithClaude(reelId = this.store.activeId) {
     const s = this.store;
-    const v = this.failedVersion(id);
-    if (this.claude.running) throw Object.assign(new Error("Claude is already working"), { status: 409 });
-    const reel = s.reel(s.reelOf(v.montageId));
-    const failure = v.failure ?? legacyFailure(v, s.dir);
-    const prompt = repairPrompt({ version: v, failure, log: readRenderLog(s.dir, id, 8000), revisionNow: reel.revision });
-    this.session = { montageId: reel.id, comments: [], fromRevision: reel.revision, render: true, repair: v.id };
-    this.claude.start(prompt, `Réparer le rendu V${v.n}`, undefined, this.mcpUrl(reel.id));
+    const record = this.failedExport(reelId);
+    if (this.claude.running || this.session) throw Object.assign(new Error("Claude is already working"), { status: 409 });
+    const reel = s.reel(reelId);
+    const prompt = repairPrompt({ record, failure: record.failure ?? classifyFailure({ error: record.error ?? "" }), log: readRenderLog(s.dir, reelId, 8000), revisionNow: reel.revision });
+    const send: Send = { instruction: prompt, task: "Réparer l'export", request: "Réparer l'export", reelId: reel.id, commentIds: [] };
+    this.session = { montageId: reel.id, comments: [], fromRevision: reel.revision, repair: reel.id, task: send.task, send };
+    this.startClaude(send);
     this.changed();
   }
 
@@ -687,28 +871,52 @@ export class Cezane {
     return reelSlug(s.project.name, s.project.montages.find((m) => m.id === montageId)?.name ?? (s.montage.id === montageId ? s.montage.name : undefined));
   }
 
-  /** Links a ready render into Exports/ again (after it was deleted there, or for an old version). */
-  exportVersion(id: string): Version {
+  /** Goes back to the revision before the last Claude session (as a new revision); its comments come back to send. */
+  undoSession(reelId = this.store.activeId): { revision: number } {
     const s = this.store;
-    const v = s.versions.find((x) => x.id === id);
-    if (!v) throw Object.assign(new Error("unknown version"), { status: 404 });
-    if (v.status !== "ready" || !v.file || !existsSync(s.path(v.file))) throw new Error(`${id} has no render`);
-    if (!v.exportFile || !existsSync(s.path(v.exportFile))) {
-      v.exportFile = exportRender(s.dir, v.file, this.reelSlug(v.montageId), v.n);
-      s.saveVersions();
-      this.changed();
-      this.changedFiles();
-    }
-    return v;
+    const ses = s.sessions[reelId];
+    if (!ses) throw Object.assign(new Error("no Claude session to undo"), { status: 404 });
+    const reel = s.reel(reelId);
+    const before = reel.montageAt(ses.fromRevision);
+    if (!before) throw Object.assign(new Error(`revision ${ses.fromRevision} is gone`), { status: 404 });
+    reel.commit(before, "user", [`undo of Claude's session (revisions ${ses.fromRevision + 1}-${ses.toRevision})`], `undid your whole session (revisions ${ses.fromRevision + 1}-${ses.toRevision}): back to revision ${ses.fromRevision}`);
+    for (const c of s.comments)
+      if (ses.comments?.includes(c.id) && c.status === "done") {
+        c.status = "draft";
+        c.doneAt = undefined;
+        c.note = undefined;
+      }
+    s.saveComments();
+    delete s.sessions[reelId];
+    s.saveSessions();
+    this.changed();
+    return { revision: reel.revision };
   }
+
+  /** The passages the last Claude session changed, on the current montage (cached per revision). */
+  private sessionChanges(): SessionChanges | undefined {
+    const s = this.store;
+    const ses = s.sessions[s.activeId];
+    if (!ses) return undefined;
+    const reel = s.reel();
+    const key = `${reel.id}@${reel.revision}#${ses.fromRevision}`;
+    if (this.changesMemo?.key !== key) {
+      const before = reel.montageAt(ses.fromRevision);
+      this.changesMemo = { key, changed: before ? changedPassages(before, reel.montage, this.segmentCtx(reel.montage)) : [] };
+    }
+    return { ...ses, changed: this.changesMemo.changed };
+  }
+  private changesMemo?: { key: string; changed: FrameRange[] };
 
   // ───── comments ─────
 
   addComment(anchor: Anchor, text: string, snapshotDataUrl?: string): Comment {
     const s = this.store;
-    if (anchor.kind === "montage" && !anchor.content) {
-      const m = s.versionMontage(anchor.versionId) ?? s.reel(s.reelOf(anchor.montageId)).montage;
-      anchor = { ...anchor, content: contentAnchorAt(m, anchor.frame) };
+    if (anchor.kind === "montage") {
+      // The comment is made on the montage as it is now (there are no versions): its revision and what is under it.
+      const reel = s.reel(s.reelOf(anchor.montageId));
+      const m = (anchor.revision !== undefined ? reel.montageAt(anchor.revision) : undefined) ?? reel.montage;
+      anchor = { ...anchor, revision: anchor.revision ?? reel.revision, content: anchor.content ?? contentAnchorAt(m, anchor.frame) };
     }
     // Numbers count per reel (#1, #2…); canvas comments have their own count.
     const scope = (a: Anchor) => (a.kind === "canvas" ? "canvas" : s.reelOf(a.montageId));
@@ -724,14 +932,31 @@ export class Cezane {
       n: s.comments.filter((x) => scope(x.anchor) === mine).reduce((m, x) => Math.max(m, x.n), 0) + 1,
       status: "draft",
       anchor,
-      thread: [{ author: "user", text, at: now() }],
+      text,
       snapshot,
       createdAt: now(),
     };
     s.comments.push(c);
     s.saveComments();
     this.changed();
+    // No capture from the app: the server renders the exact frame of the montage (in the background).
+    if (!snapshot && anchor.kind === "montage" && anchor.frame < montageDuration(s.reel(s.reelOf(anchor.montageId)).montage)) void this.renderSnapshot(c).catch((e) => console.error(`[comment] ${c.id} snapshot: ${e instanceof Error ? e.message : e}`));
     return c;
+  }
+
+  /** The frame a montage comment points at, rendered as it was when the comment was made. */
+  private async renderSnapshot(c: Comment) {
+    const s = this.store;
+    const a = c.anchor;
+    if (a.kind !== "montage") return;
+    const reel = s.reel(s.reelOf(a.montageId));
+    const m = (a.revision !== undefined ? reel.montageAt(a.revision) : undefined) ?? reel.montage;
+    await this.ensureCutoutsAt(m, [a.frame]);
+    const rel = join(".cezane/comments", `${c.id}.jpg`);
+    await still(m, this.renderEnv(), a.frame, s.path(rel), 0.5);
+    c.snapshot = rel;
+    s.saveComments();
+    this.changed();
   }
 
   /** A comment by id, or by number (#3) among the reel's comments first (the selected reel by default). */
@@ -753,15 +978,18 @@ export class Cezane {
   /** Sends review comments to Claude, on the selected reel (the session stays on it if the user switches reels). */
   sendToClaude(ids?: string[]) {
     const s = this.store;
-    if (this.claude.running) throw new Error("Claude is already working");
+    if (this.claude.running || this.session) throw new Error("Claude is already working");
     const reel = s.reel();
-    const batch = ids?.length ? ids.map((i) => this.comment(i)) : s.reelComments(reel.id).filter((c) => c.status === "draft" || c.status === "reopened");
+    const batch = ids?.length ? ids.map((i) => this.comment(i)) : s.reelComments(reel.id).filter((c) => c.status === "draft");
     if (!batch.length) throw new Error("no comment to send");
     for (const c of batch) c.status = "sent";
     s.saveComments();
-    this.session = { montageId: reel.id, comments: batch.map((c) => c.id), fromRevision: reel.revision, render: true };
+    const task = `${batch.length} commentaire${batch.length > 1 ? "s" : ""}`;
     const list = batch.map((c) => `${c.id} (#${c.n})`).join(", ");
-    this.claude.start(`Handle these review comments on the montage: ${list}. Get their context with comment_context, fix them, then reply to each.`, `${batch.length} commentaire(s)`, undefined, this.mcpUrl(reel.id));
+    const request = batch.map((c) => `#${c.n} ${c.text}`).join("\n");
+    const send: Send = { instruction: `Handle these review comments on the montage: ${list}. Fix them, then resolve each.`, task, request, reelId: reel.id, commentIds: batch.map((c) => c.id) };
+    this.session = { montageId: reel.id, comments: send.commentIds, fromRevision: reel.revision, task, send };
+    this.startClaude(send);
     this.changed();
   }
 
@@ -799,7 +1027,7 @@ export class Cezane {
     if (!(this.ctx.autoTakes ?? process.env.CEZANE_AUTO_TAKES !== "0")) return;
     clearTimeout(this.takesTimer);
     this.takesTimer = setTimeout(() => {
-      if (this.claude.running) return; // checked again when the session ends
+      if (this.claude.running || this.session) return; // checked again when the session ends
       for (const ref of this.store.project.montages) {
         const m = this.store.reel(ref.id).montage;
         const { pending, waiting } = takesToSearch(m, this.store.project.assets);
@@ -825,7 +1053,7 @@ export class Cezane {
 
   /** Starts the repeated-takes pass on a reel: the numbered text in the prompt, the `takes` tool only. */
   findTakes(reelId = this.store.activeId) {
-    if (this.claude.running) throw Object.assign(new Error("Claude travaille déjà : réessaie quand il a fini"), { status: 409 });
+    if (this.claude.running || this.session) throw Object.assign(new Error("Claude travaille déjà : réessaie quand il a fini"), { status: 409 });
     const s = this.store;
     const reel = s.reel(reelId);
     const doc = textDoc(reel.montage, s.transcript, s.analysis);
@@ -839,41 +1067,243 @@ export class Cezane {
       'Call `takes` once with every group: the takes in order, as phrase numbers or ranges ("3", "4-6"), and a short note in French only when it helps choosing. No repeated takes: call it with groups []. Then stop.',
     ].join("\n");
     const searched = [...new Set(doc.words.map((w) => w.assetId))];
-    this.session = { montageId: reel.id, comments: [], fromRevision: reel.revision, render: false, takes: searched };
-    this.claude.start(prompt, "Prises en double", undefined, `${this.mcpUrl(reel.id)}&only=takes,approve`, { tools: ["takes"], guide: TAKES_GUIDE });
+    this.session = { montageId: reel.id, comments: [], fromRevision: reel.revision, task: "Prises en double", takes: searched };
+    const set = s.project.settings;
+    this.claude.start(prompt, "Prises en double", { model: set.takesModel ?? set.claudeModel, mcpUrl: `${this.mcpUrl(reel.id)}&only=takes,approve`, only: { tools: ["takes"], guide: TAKES_GUIDE } });
     this.changed();
   }
 
-  ask(text: string) {
-    if (this.claude.running) throw new Error("Claude is already working");
+  /**
+   * The project summary Claude gets (what `overview` returns): the montage, the assets, the last
+   * export, and the repeated takes still to choose.
+   */
+  projectSummary(reelId: string): string {
+    const s = this.store;
+    const reel = s.reel(reelId);
+    const doc = textDoc(reel.montage, s.transcript, s.analysis);
+    const open = takeGroups(doc, reel.montage.takes).filter((g) => g.status === "open" && !g.dismissed).length;
+    const takes = open ? `\n\nRepeated takes: ${open} group(s) not chosen yet (\`takes\`). The user picks them in the Texte panel; don't cut them.` : "";
+    return overview(s.project, reel.montage, s.exports[reelId], reel.revision) + takes;
+  }
+
+  /**
+   * The message of a send: the request and where it points (the playhead and the selected clip for
+   * an instruction typed in the Claude tab, the comment dossiers). The project is in the
+   * conversation already and Claude has the tools to read it again: only the first message of an
+   * editing session brings the project summary.
+   */
+  private message(send: Send, conv: Conversation | undefined, dossier?: string): string {
+    const s = this.store;
+    const m = s.reel(send.reelId).montage;
+    const fps = m.settings.fps;
+    const parts = [send.instruction];
+    if (send.look) {
+      const { frame, clipId } = send.look;
+      const clip = clipId ? m.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId) : undefined;
+      const words = timelineWords(m, s.transcript).filter((w) => w.end > frame - 2 * fps && w.start < frame + 2 * fps);
+      parts.push(
+        "",
+        `Where the user is: frame ${frame} (${(frame / fps).toFixed(1)}s)${clip ? `, clip ${clip.id} selected (${clip.type === "graphic" ? clip.component : clip.type}${clip.label ? ` "${clip.label}"` : ""})` : ""}. "This", "here" mean that.`,
+        ...(words.length ? [`Speech there: ${transcriptLines(words, "f", fps)}`] : []),
+      );
+    }
+    if (dossier) parts.push("", "Comment dossiers (the same as `comment_context`):", dossier);
+    // A new editing session: the project as it is now (the memory, in the system prompt, carries the rest).
+    if (!conv) parts.push("", "Project summary (the same as `overview`):", this.projectSummary(send.reelId));
+    return parts.join("\n");
+  }
+
+  /**
+   * The editing session going on with Claude on a reel: its conversation, resumed at each send,
+   * until an hour passes without a send (Claude's prompt cache is gone by then: a new session that
+   * starts from the summary and the memory costs less than re-reading the old one) or the user
+   * starts a new one.
+   */
+  editingSession(reelId: string): Conversation | undefined {
+    const conv = this.store.conversations[reelId];
+    return conv && Date.now() - Date.parse(conv.lastAt) < SESSION_GAP_MS ? conv : undefined;
+  }
+
+  /** What the user changed on a reel since Claude's last send: `overview` gives it, when Claude reads the state again. */
+  userChanges(reelId: string): string[] {
+    const conv = this.editingSession(reelId);
+    return conv ? userChangesSince(this.store.reel(reelId).journal(), conv.revision) : [];
+  }
+
+  /**
+   * Starts a send in the reel's conversation (a new one if there is none). The comment dossiers come
+   * with the message (their snapshots as one image), so Claude starts working at once.
+   */
+  private startClaude(send: Send) {
+    const s = this.store;
+    const reel = s.reel(send.reelId);
+    const conv = this.editingSession(reel.id);
+    const resume = Boolean(conv);
+    const start = (dossier?: { text: string; image?: string }) => {
+      try {
+        const text = this.message(send, conv, dossier?.text);
+        const id = conv?.sessionId ?? newConversationId();
+        // Before the start: its first event already goes to this session's activity.
+        if (this.session) this.session.conversationId = id;
+        this.claude.start({ text, images: dossier?.image ? [dossier.image] : undefined }, send.task, {
+          model: s.project.settings.claudeModel,
+          mcpUrl: this.mcpUrl(reel.id),
+          conversation: { id, resume },
+          memory: memoryPrompt(s.dir),
+          request: send.request,
+        });
+        if (!conv) {
+          s.conversations[reel.id] = { sessionId: id, startedAt: now(), lastAt: now(), revision: reel.revision, sends: 0 };
+          s.saveConversations();
+        }
+      } catch (e) {
+        // Not started: nothing will end this session, release it (its comments go back to the ones to send).
+        for (const c of s.comments) if (send.commentIds.includes(c.id) && c.status === "sent") c.status = "draft";
+        s.saveComments();
+        this.session = undefined;
+        this.changed();
+        throw e;
+      }
+    };
+    if (!send.commentIds.length) return start();
+    // Reserved now (the UI shows Claude working); the dossier image takes an ffmpeg call.
+    void commentDossier(this, send.reelId, send.commentIds)
+      .catch((e) => {
+        console.error(`[claude] dossier: ${e instanceof Error ? e.message : e}`);
+        return undefined;
+      })
+      .then((d) => {
+        try {
+          start(d);
+        } catch (e) {
+          console.error(`[claude] ${e instanceof Error ? e.message : e}`);
+        }
+      });
+  }
+
+  /** An instruction typed in the Claude tab, with where the user is in the montage (playhead, selected clip). */
+  ask(text: string, look?: { frame: number; clipId?: string }) {
+    if (this.claude.running || this.session) throw new Error("Claude is already working");
     const reel = this.store.reel();
-    this.session = { montageId: reel.id, comments: [], fromRevision: reel.revision, render: true };
-    this.claude.start(text, text.slice(0, 80), undefined, this.mcpUrl(reel.id));
+    const task = text.slice(0, 80);
+    const send: Send = { instruction: text, task, request: text, reelId: reel.id, commentIds: [], look };
+    this.session = { montageId: reel.id, comments: [], fromRevision: reel.revision, task, send };
+    this.startClaude(send);
     this.changed();
   }
 
-  private async onClaudeEnd(ok: boolean) {
+  /**
+   * Claude's activity: tagged with the reel of the running session, kept in that editing session's
+   * history (on disk too, so the Claude tab shows the whole session after a restart), and sent to the app.
+   */
+  private onClaudeEvent(ev: ClaudeEvent) {
+    if (this.session) ev.montageId = this.session.montageId;
+    const id = this.session?.conversationId;
+    if (id) {
+      this.sessionLog(id).push(ev);
+      this.inSession.add(ev);
+      try {
+        mkdirSync(this.store.path(".cezane/conversations"), { recursive: true });
+        appendFileSync(this.store.path(".cezane/conversations", `${id}.jsonl`), `${JSON.stringify(ev)}\n`);
+      } catch (e) {
+        console.error(`[claude] activity of ${id}: ${e instanceof Error ? e.message : e}`);
+      }
+    }
+    this.broadcast({ type: "claude", event: ev });
+  }
+
+  private sessionLog(id: string): ClaudeEvent[] {
+    let log = this.logs.get(id);
+    if (!log) {
+      const file = this.store.path(".cezane/conversations", `${id}.jsonl`);
+      log = existsSync(file)
+        ? readFileSync(file, "utf8")
+            .split("\n")
+            .filter(Boolean)
+            .flatMap((l) => {
+              try {
+                return [JSON.parse(l) as ClaudeEvent];
+              } catch {
+                return [];
+              }
+            })
+        : [];
+      this.logs.set(id, log);
+    }
+    return log;
+  }
+
+  /**
+   * What the Claude tab shows for a reel: everything in its current editing session, plus what
+   * runs outside a session (the repeated-takes pass, a paid generation waiting for its card).
+   */
+  claudeLog(reelId = this.store.activeId): ClaudeEvent[] {
+    const conv = this.editingSession(reelId);
+    const log = conv ? this.sessionLog(conv.sessionId) : [];
+    const ids = new Set(log.map((e) => e.id));
+    const loose = this.claude.events.filter((e) => !this.inSession.has(e) && !ids.has(e.id) && (!e.montageId || e.montageId === reelId));
+    return loose.length ? [...log, ...loose].sort((a, b) => a.at.localeCompare(b.at)) : log;
+  }
+
+  /** The models of the editing sessions and of the repeated-takes pass (aliases: opus, sonnet, haiku). */
+  setModels(m: { model?: string; takesModel?: string }) {
+    const set = this.store.project.settings;
+    if (m.model?.trim()) set.claudeModel = m.model.trim();
+    if (m.takesModel !== undefined) set.takesModel = m.takesModel.trim() || undefined;
+    this.store.saveProject();
+    this.changed();
+  }
+
+  /** The editing session with Claude on this reel ends: the next send starts a new conversation (the memory carries over). */
+  newConversation(reelId = this.store.activeId) {
+    if (this.claude.running && this.session?.montageId === reelId) throw Object.assign(new Error("Claude travaille sur ce reel"), { status: 409 });
+    delete this.store.conversations[reelId];
+    this.store.saveConversations();
+    this.changed();
+  }
+
+  private async onClaudeEnd(ok: boolean, info?: { lostConversation?: boolean }) {
+    const s = this.store;
+    // The conversation to resume is gone (Claude Code's history was cleared): the same send, in a new one.
+    if (info?.lostConversation && this.session?.send) {
+      console.warn(`[claude] conversation of ${this.session.montageId} not found: starting a new one`);
+      delete s.conversations[this.session.montageId];
+      s.saveConversations();
+      try {
+        return this.startClaude(this.session.send);
+      } catch (e) {
+        console.error(`[claude] ${e instanceof Error ? e.message : e}`);
+      }
+    }
     // Cards still waiting belong to the session that just ended: close them so they leave the UI.
     for (const id of [...this.permissions.keys()]) this.answerPermission(id, false, "session terminée");
     const session = this.session;
     this.session = undefined;
-    const s = this.store;
+    const reel = session && s.project.montages.some((m) => m.id === session.montageId) ? s.reel(session.montageId) : undefined;
+    // Comments Claude did not resolve: handled when the session went through, back to send otherwise.
     for (const id of session?.comments ?? []) {
       const c = s.comments.find((x) => x.id === id);
-      if (c && (c.status === "sent" || c.status === "in_progress") && !ok) c.status = "draft";
+      if (!c) continue;
+      if (c.status === "sent") c.status = ok ? "done" : "draft";
+      if (c.status === "done" && reel) c.doneAt = reel.revision;
     }
     s.saveComments();
-    const reel = session && s.project.montages.some((m) => m.id === session.montageId) ? s.reel(session.montageId) : undefined;
-    const rendering = reel && s.reelVersions(reel.id).some((v) => v.status === "rendering" && v.revision === reel.revision);
-    if (session?.render && reel && reel.revision !== session.fromRevision && !rendering) {
-      const journal = reel.journal().filter((r) => r.rev > session.fromRevision);
-      const summary = journal.map((r) => r.reason ?? r.summary.join(", ")).join(" · ").slice(0, 300);
-      this.renderVersion("claude", summary || "Modifications de Claude", session.comments, reel.id);
-    } else if (ok && session?.repair && reel && !rendering) {
-      // A repair that changed nothing (the montage was not the cause): the same version again.
-      const v = s.versions.find((x) => x.id === session.repair);
-      if (v?.status === "error") this.retryVersion(v.id);
+    if (session?.send && reel) {
+      const conv = s.conversations[reel.id];
+      if (conv) {
+        Object.assign(conv, { lastAt: now(), revision: reel.revision, sends: conv.sends + 1 });
+        s.saveConversations();
+      }
     }
+    // No render: the player shows the montage as it is. What the session changed is kept, to be
+    // highlighted on the timeline and undone in one click (not the repeated-takes pass: it only
+    // groups takes, the montage does not change).
+    if (session && !session.takes && reel && reel.revision !== session.fromRevision) {
+      s.sessions[reel.id] = { montageId: reel.id, fromRevision: session.fromRevision, toRevision: reel.revision, changed: [], comments: session.comments, task: session.task, at: now() };
+      s.saveSessions();
+    }
+    // A repair: the reel is exported again (whether Claude changed the montage or not).
+    if (ok && session?.repair && reel && s.exports[reel.id]?.status !== "rendering") this.exportReel(reel.id);
     this.changed();
   }
 
@@ -904,7 +1334,7 @@ export class Cezane {
     const alwaysRules = !opts.paid && opts.alwaysRules?.length ? opts.alwaysRules : undefined;
     const ev: ClaudeEvent = { id: newId("e"), at: now(), kind: "permission", permissionId, tool, input, text, ...(alwaysRules ? { alwaysRules } : {}), ...(opts.paid ? { paid: true } : {}) };
     this.claude.events.push(ev);
-    this.broadcast({ type: "claude", event: ev });
+    this.onClaudeEvent(ev);
     return new Promise((resolve) => {
       const timer = setTimeout(() => this.answerPermission(permissionId, false, "no answer from the user"), 10 * 60_000);
       this.permissions.set(permissionId, {
@@ -929,7 +1359,7 @@ export class Cezane {
     w.resolve({ allow, message });
     const ev: ClaudeEvent = { id: newId("e"), at: now(), kind: "permission_done", permissionId: id, ok: allow, text: message };
     this.claude.events.push(ev);
-    this.broadcast({ type: "claude", event: ev });
+    this.onClaudeEvent(ev);
     return true;
   }
 
@@ -951,7 +1381,7 @@ export class Cezane {
     }
     const inputPaths = (req.inputs ?? []).map((id) => {
       const a = s.asset(id);
-      const p = a && (s.cachePath(a, a.derived.normalized) ?? s.path(a.file));
+      const p = a && (s.cachePath(a, a.derived.normalized ?? previewFile(a)) ?? s.path(a.file));
       if (!p) throw new Error(`unknown input asset ${id}`);
       return a.kind === "video" ? (s.cachePath(a, a.derived.poster) ?? p) : p;
     });
@@ -972,4 +1402,11 @@ export class Cezane {
       return { assetId: asset!.id };
     });
   }
+}
+
+/** Groups items by a key, in their order. */
+function groupBy<T>(items: T[], key: (x: T) => string): Map<string, T[]> {
+  const out = new Map<string, T[]>();
+  for (const x of items) out.set(key(x), [...(out.get(key(x)) ?? []), x]);
+  return out;
 }

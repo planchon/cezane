@@ -1,15 +1,15 @@
 import { type ClaudeEvent, type Comment, findClip, resolveAnchor } from "@cezane/core";
-import { ArrowUp, Check, ChevronDown, ChevronRight, Loader2, Lock, RotateCcw, SlidersHorizontal, Trash2 } from "lucide-react";
+import { ArrowUp, Loader2, Lock, Pencil, SlidersHorizontal, Trash2 } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { api, assetMedia, assetThumb, fileUrl, post } from "../api";
 import { claudeMade, clipIcon, clipLabel } from "../montage/clips";
-import { playhead, useApp, useVersionMontage } from "../store";
-import { renderVersion } from "../ui/actions";
+import { playhead, useApp } from "../store";
+import { exportReel } from "../ui/actions";
 import { openPermissions as openPermissionSettings } from "../ui/Permissions";
-import { VersionPicker } from "../ui/Pickers";
+import { ExportStatus } from "../ui/Pickers";
 import { TextPanel } from "./TextPanel";
 import { Resizer, usePanelSize } from "../ui/Resizer";
-import { clock, pendingForClaude, relTime, shortTool, statusChip, statusLabel, timecode } from "../ui/format";
+import { clock, pendingForClaude, shortTool, timecode } from "../ui/format";
 import { attempt } from "../ui/toast";
 
 export function RightPanel() {
@@ -39,16 +39,16 @@ export function RightPanel() {
   );
 }
 
-/** The displayed version, running jobs, the avatars (you, Claude with its activity), and the primary action. */
+/** Where the export stands, running jobs, the avatars (you, Claude with its activity), and the primary action. */
 function PanelHead() {
   const { state, setUi, connected } = useApp();
   const running = state?.jobs.filter((j) => j.status === "running" || j.status === "queued") ?? [];
   const job = running[0];
   const claude = state?.claude;
-  const rendering = state?.versions.some((v) => v.status === "rendering");
+  const rendering = state?.export?.status === "rendering";
   return (
     <div className="rh">
-      <VersionPicker empty="Pas de version" />
+      <ExportStatus />
       <div className="sp" />
       {job && (
         <span className="jobs" title={running.map((j) => `${j.label} ${Math.round(j.progress * 100)} %`).join("\n")}>
@@ -69,9 +69,9 @@ function PanelHead() {
           C
         </button>
       </div>
-      <button className="btn pri" disabled={!state || rendering} onClick={() => void renderVersion()} title="Rendre une nouvelle version du montage">
+      <button className="btn pri" disabled={!state || rendering} onClick={() => void exportReel()} title="Exporter le montage en pleine résolution dans Exports/ (remplace l'export précédent)">
         {rendering && <Loader2 size={12} className="spin" />}
-        Rendre
+        Exporter
       </button>
     </div>
   );
@@ -81,24 +81,21 @@ function PanelHead() {
 
 function CommentsPanel() {
   const { state } = useApp();
+  // Handled comments leave the app (Claude keeps them in its context): only these two groups.
   const comments = state?.comments ?? [];
   const pending = pendingForClaude(comments);
-  const groups: { title: string; items: Comment[]; collapsed?: boolean }[] = [
-    { title: "À envoyer à Claude", items: pending },
-    { title: "Chez Claude", items: comments.filter((c) => c.status === "sent" || c.status === "in_progress") },
-    { title: "Corrigé par Claude", items: comments.filter((c) => c.status === "fixed") },
-    { title: "Validés", items: comments.filter((c) => c.status === "validated"), collapsed: true },
-  ];
+  const withClaude = comments.filter((c) => c.status === "sent");
   const n = pending.length;
   return (
     <>
       <div className="rp-body scroll">
         {!comments.length && (
           <div className="empty" style={{ paddingTop: 12 }}>
-            Aucun commentaire. Choisis l'outil Commentaire (C) : clic sur l'image pour une épingle, glisser pour une zone, glisser sur la règle pour une plage.
+            Aucun commentaire. Choisis l'outil Commentaire (C) : clic sur l'image pour une épingle, glisser pour une zone, glisser sur la règle pour une plage. Une fois traités par Claude, les commentaires disparaissent.
           </div>
         )}
-        {groups.map((g) => (g.items.length ? <Group key={g.title} {...g} /> : null))}
+        {pending.length > 0 && <Group title="À envoyer" items={pending} />}
+        {withClaude.length > 0 && <Group title="Chez Claude" items={withClaude} />}
       </div>
       <div className="rp-foot">
         <button
@@ -117,30 +114,30 @@ function CommentsPanel() {
   );
 }
 
-function Group({ title, items, collapsed }: { title: string; items: Comment[]; collapsed?: boolean }) {
-  const [open, setOpen] = useState(!collapsed);
+function Group({ title, items }: { title: string; items: Comment[] }) {
   return (
     <div>
-      <div className={`sh light ${collapsed ? "click" : ""}`} onClick={collapsed ? () => setOpen((o) => !o) : undefined}>
+      <div className="sh light">
         {title} · {items.length}
-        {collapsed && <span className="r">{open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</span>}
       </div>
-      {open && items.map((c, i) => <CommentItem key={c.id} c={c} first={i === 0} />)}
+      {items.map((c, i) => (
+        <CommentItem key={c.id} c={c} first={i === 0} />
+      ))}
     </div>
   );
 }
 
 function CommentItem({ c, first }: { c: Comment; first: boolean }) {
-  const { ui, setUi, state, version } = useApp();
-  const montage = useVersionMontage(version, state?.montage);
-  const [reply, setReply] = useState("");
+  const { ui, setUi, state } = useApp();
+  const montage = state?.montage;
+  const [editing, setEditing] = useState<string>();
   const ref = useRef<HTMLDivElement>(null);
   const active = ui.commentId === c.id;
   useEffect(() => {
     if (active) ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [active]);
 
-  const fps = version?.fps ?? 30;
+  const fps = montage?.settings.fps ?? 30;
   const a = c.anchor;
   let where = "";
   let target: number | undefined;
@@ -149,98 +146,70 @@ function CommentItem({ c, first }: { c: Comment; first: boolean }) {
     const r = montage ? resolveAnchor(a, montage) : { frame: a.frame, frameEnd: a.frameEnd, status: "same" as const };
     removed = r.status === "removed";
     target = r.frame;
-    const v = state?.versions.find((x) => x.id === a.versionId);
-    where = `${v ? `V${v.n}` : a.versionId} · ${clock(r.frame, fps)}${r.frameEnd !== undefined ? ` → ${clock(r.frameEnd, fps)}` : ""}${a.region ? " · zone" : a.pin ? " · épingle" : ""}`;
+    where = `${clock(r.frame, fps)}${r.frameEnd !== undefined ? ` → ${clock(r.frameEnd, fps)}` : ""}${a.region ? " · zone" : a.pin ? " · épingle" : ""}`;
   } else where = "Rushes · élément";
-  const fixedIn = c.fixedIn ? state?.versions.find((v) => v.id === c.fixedIn) : undefined;
-  const vName = (id?: string) => {
-    const v = id ? state?.versions.find((x) => x.id === id) : undefined;
-    return v ? `V${v.n}` : id;
-  };
+  const draft = c.status === "draft";
 
   const focus = (e: React.MouseEvent) => {
     if ((e.target as HTMLElement).closest("button, input, textarea, a")) return;
     setUi(a.kind === "canvas" ? { commentId: c.id, view: "canvas" } : { commentId: c.id, view: "timeline" });
     if (target !== undefined && !removed) playhead.seek(target);
   };
-
-  const sendReply = () => {
-    if (!reply.trim()) return;
-    attempt(() => post(`/api/comments/${c.id}/reply`, { text: reply.trim() }));
-    setReply("");
+  const save = () => {
+    const t = editing?.trim();
+    if (t && t !== c.text) attempt(() => api("PATCH", `/api/comments/${c.id}`, { text: t }));
+    setEditing(undefined);
   };
 
   return (
     <div ref={ref} className={`cmt ${active ? "on" : ""} ${first ? "cmt-group-first" : ""}`} onClick={focus} style={first && active ? { paddingTop: 12 } : undefined}>
-      {c.thread.map((m, i) => (
-        <div key={i} className="msg">
-          <span className={`av ${m.author === "user" ? "me" : "cl"}`}>{m.author === "user" ? "P" : "C"}</span>
-          <div className="body">
-            <div className="who">
-              <span className="s">{m.author === "user" ? "Moi" : "Claude"}</span>
-              <span className="c2 ell">{i === 0 ? relTime(c.createdAt) : m.versionId ? vName(m.versionId) : relTime(m.at)}</span>
-            </div>
-            {i === 0 && (
-              <div className="c2">
-                {where}
-                {removed && " · passage supprimé"}
-              </div>
-            )}
-            <div className="txt">{m.text}</div>
+      <div className="msg">
+        <span className={`av ${draft ? "me" : "cl"}`}>{draft ? "P" : "C"}</span>
+        <div className="body">
+          <div className="who">
+            <span className="s">#{c.n}</span>
+            <span className="c2 ell">
+              {where}
+              {removed && " · passage supprimé"}
+            </span>
           </div>
+          {editing !== undefined ? (
+            <textarea
+              className="field"
+              rows={2}
+              autoFocus
+              value={editing}
+              onChange={(e) => setEditing(e.target.value)}
+              onBlur={save}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  save();
+                } else if (e.key === "Escape") setEditing(undefined);
+              }}
+            />
+          ) : (
+            <div className="txt" onDoubleClick={draft ? () => setEditing(c.text) : undefined} title={draft ? "Double-clic pour modifier" : undefined}>
+              {c.text}
+            </div>
+          )}
+          {/* Claude sent it back (refused, impossible): why, in one line. */}
+          {draft && c.note && <div className="c2 cmt-note">Claude : {c.note}</div>}
         </div>
-      ))}
+      </div>
       <div className="extra">
         {c.snapshot && (
           <div className="snap">
             <img src={fileUrl(c.snapshot)} alt="Image commentée" onError={(e) => (e.currentTarget.style.display = "none")} />
           </div>
         )}
-        <div className="acts">
-          <span className={`bd ${statusChip[c.status]}`}>{statusLabel[c.status]}</span>
-        </div>
-        {(fixedIn || c.status === "fixed" || c.status === "draft") && (
+        {draft && (
           <div className="acts">
-            {fixedIn && a.kind === "montage" && (
-              <button
-                className="btn"
-                onClick={() => {
-                  setUi({ versionId: fixedIn.id, compare: true, compareId: a.versionId, commentId: c.id, view: "timeline" });
-                  if (target !== undefined) setTimeout(() => playhead.seek(target!), 300);
-                }}
-              >
-                Avant / après
-              </button>
-            )}
-            {c.status === "fixed" && (
-              <>
-                <button className="btn" onClick={() => attempt(() => post(`/api/comments/${c.id}/status`, { status: "validated" }))}>
-                  <Check size={12} /> Valider
-                </button>
-                <button className="btn" onClick={() => attempt(() => post(`/api/comments/${c.id}/status`, { status: "reopened" }))}>
-                  <RotateCcw size={12} /> Rouvrir
-                </button>
-              </>
-            )}
-            {c.status === "draft" && (
-              <button className="btn ghost" onClick={() => attempt(() => api("DELETE", `/api/comments/${c.id}`))}>
-                <Trash2 size={12} /> Supprimer
-              </button>
-            )}
-          </div>
-        )}
-        {active && c.status !== "validated" && (
-          <div className="reply">
-            <input
-              className="field"
-              placeholder="Répondre…"
-              title={c.status === "fixed" ? "Répondre rouvre le commentaire" : undefined}
-              value={reply}
-              onChange={(e) => setReply(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && sendReply()}
-            />
-            <button className="send" onClick={sendReply} disabled={!reply.trim()} title="Envoyer">
-              <ArrowUp size={14} />
+            <button className="btn ghost" onClick={() => setEditing(c.text)}>
+              <Pencil size={12} /> Modifier
+            </button>
+            <button className="btn ghost" onClick={() => attempt(() => api("DELETE", `/api/comments/${c.id}`))}>
+              <Trash2 size={12} /> Supprimer
             </button>
           </div>
         )}
@@ -267,8 +236,14 @@ const summarize = (tool: string | undefined, input: unknown): string => {
       return i.frames ? `frames ${[].concat(i.frames).join(", ")}${i.region ? " · zoom" : ""}` : JSON.stringify(i).slice(0, 80);
     case "comment_context":
       return [].concat(i.ids ?? i.id ?? []).join(", ");
-    case "reply":
-      return `${i.id ?? i.commentId ?? ""} → ${String(i.text ?? "").slice(0, 70)}`;
+    case "resolve":
+      return `${i.commentId ?? ""}${i.done === false ? " renvoyé" : ""} · ${String(i.note ?? "").slice(0, 80)}`;
+    case "memory": {
+      const where = i.scope === "global" ? "toutes les vidéos" : "ce projet";
+      const add = [].concat(i.add ?? []).join(" · ");
+      const rm = [].concat(i.remove ?? []).join(" · ");
+      return [add && `retenu pour ${where} : ${add}`, rm && `oublié : ${rm}`].filter(Boolean).join(" ; ").slice(0, 160) || `relu (${where})`;
+    }
     case "generate":
       return `${i.model ?? ""} · ${String(i.prompt ?? "").slice(0, 70)}`;
     case "transcript":
@@ -300,7 +275,7 @@ const summarize = (tool: string | undefined, input: unknown): string => {
 };
 
 export function ClaudePanel() {
-  const { log, state } = useApp();
+  const { log, state, ui } = useApp();
   const [text, setText] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
   const running = state?.claude.running;
@@ -323,11 +298,14 @@ export function ClaudePanel() {
       });
   }, [log]);
 
+  // With where the user is: "this title", "here" mean the playhead and the selected clip.
   const ask = () => {
     if (!text.trim()) return;
-    attempt(() => post("/api/claude/ask", { text: text.trim() }));
+    const clipId = ui.selection?.kind === "clip" ? ui.selection.id : undefined;
+    attempt(() => post("/api/claude/ask", { text: text.trim(), frame: playhead.get(), clipId }));
     setText("");
   };
+  const conversation = state?.claude.conversation;
 
   return (
     <>
@@ -336,7 +314,7 @@ export function ClaudePanel() {
           <span className={`av cl xs ${running ? "busy" : ""}`}>C</span>
           {running ? "Claude travaille" : "Claude attend"}
           <span className="r">
-            {state?.claude.model}
+            <ModelPicker value={state?.claude.model} field="model" title="Le modèle des sessions de montage" />
             <button className="ib" onClick={openPermissionSettings} title="Autorisations de Claude" aria-label="Autorisations de Claude">
               <SlidersHorizontal size={14} />
             </button>
@@ -348,6 +326,18 @@ export function ClaudePanel() {
           </span>
         </div>
         <div className="pad c2">{state?.claude.task ?? "Commente la vidéo ou écris une consigne."}</div>
+        <div className="pad c2 conv">
+          Prises en double
+          <ModelPicker value={state?.claude.takesModel} field="takesModel" title="Le modèle de la passe qui cherche les prises en double" />
+        </div>
+        {conversation && !running && (
+          <div className="pad c2 conv">
+            Session de montage · {conversation.sends} envoi{conversation.sends > 1 ? "s" : ""} depuis {new Date(conversation.startedAt).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}
+            <button className="btn ghost" onClick={() => attempt(() => post("/api/claude/new-conversation"), "Nouvelle session au prochain envoi")} title="Claude repart d'une conversation neuve au prochain envoi, avec sa mémoire. Une session se termine aussi après une heure sans envoi.">
+              Nouvelle session
+            </button>
+          </div>
+        )}
       </div>
       <div className="rp-body scroll">
         <div className="feed">
@@ -380,6 +370,27 @@ export function ClaudePanel() {
         </div>
       </div>
     </>
+  );
+}
+
+const MODELS = [
+  { id: "opus", label: "Opus" },
+  { id: "sonnet", label: "Sonnet" },
+  { id: "haiku", label: "Haiku" },
+];
+
+/** A Claude model, saved in the project (the next send uses it; a session going on keeps its conversation). */
+function ModelPicker({ value, field, title }: { value?: string; field: "model" | "takesModel"; title: string }) {
+  const known = MODELS.some((m) => m.id === value);
+  return (
+    <select className="field" value={value ?? "sonnet"} title={title} onChange={(e) => attempt(() => api("PUT", "/api/claude/models", { [field]: e.target.value }))}>
+      {MODELS.map((m) => (
+        <option key={m.id} value={m.id}>
+          {m.label}
+        </option>
+      ))}
+      {!known && value && <option value={value}>{value}</option>}
+    </select>
   );
 }
 
@@ -448,8 +459,8 @@ function Event({ e, res, done }: { e: ClaudeEvent; res?: ClaudeEvent; done?: Cla
 // ───────────────────────── properties ─────────────────────────
 
 function PropertiesPanel() {
-  const { ui, state, version } = useApp();
-  const montage = useVersionMontage(version, state?.montage);
+  const { ui, state } = useApp();
+  const montage = state?.montage;
   const sel = ui.selection;
   if (!sel || !state)
     return (
@@ -520,7 +531,7 @@ function PropertiesPanel() {
   }
 
   const hit = montage ? findClip(montage, sel.id) : undefined;
-  if (!hit) return <div className="empty" style={{ paddingTop: 12 }}>Clip introuvable dans cette version.</div>;
+  if (!hit) return <div className="empty" style={{ paddingTop: 12 }}>Clip introuvable dans le montage.</div>;
   const c = hit.clip;
   const asset = c.type === "media" ? state.project.assets.find((a) => a.id === c.assetId) : undefined;
   const Icon = clipIcon(c, hit.track, asset);

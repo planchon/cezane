@@ -304,7 +304,9 @@ select.field { height: 24px; padding: 0 4px; }
 .cmt .acts { display: flex; gap: 8px; flex-wrap: wrap; }
 .snap { display: flex; gap: 8px; align-items: flex-end; }
 .snap img { height: 64px; border-radius: var(--r-s); box-shadow: inset 0 0 0 1px var(--border); }
-.reply { display: flex; gap: 6px; align-items: center; }
+.msg textarea.field { margin-top: 4px; width: 100%; resize: vertical; }
+.cmt-note { margin-top: 4px; color: var(--c-600); }
+.conv { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 0; }
 
 /* Claude */
 .feed { padding: 0 16px 12px; display: flex; flex-direction: column; gap: 8px; }
@@ -415,6 +417,9 @@ select.field { height: 24px; padding: 0 4px; }
 .cm-range { position: absolute; bottom: 0; height: 3px; border-radius: 2px; background: var(--b-300); z-index: 9; pointer-events: none; }
 .changed { position: absolute; top: 24px; bottom: 0; background: rgba(196, 90, 54, 0.05); border-left: 1px dashed var(--c-300); border-right: 1px dashed var(--c-300); pointer-events: none; z-index: 2; }
 .changed-bar { position: absolute; bottom: 0; height: 2px; background: var(--c-500); }
+/* A clip whose cutout or voice is being prepared: shown as is in the player meanwhile. */
+.clip.prep { background-image: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.28) 0 6px, transparent 6px 12px); }
+.fl .prep { margin-left: auto; padding-left: 8px; white-space: nowrap; }
 .range-draft { position: absolute; top: 0; height: 24px; background: rgba(47, 99, 208, 0.15); box-shadow: inset 0 0 0 1px var(--b-500); z-index: 9; pointer-events: none; }
 
 /* ───────── canvas (tldraw) ───────── */
@@ -692,8 +697,17 @@ a.btn { text-decoration: none; cursor: default; }
 .tk-all { margin: 4px 8px 0; }
 .tk-done { display: inline-flex; align-items: center; gap: 4px; height: 24px; }
 
-/* The rush played in the stage from the Texte panel. */
-.src-frame { cursor: pointer; }
+/* Rush passages side by side (takes of a repeated line, a cut passage): a modal, never the stage. */
+.dlg.src-dlg { width: auto; max-width: min(1100px, calc(100vw - 80px)); min-width: 320px; }
+.src-head { display: flex; flex-direction: column; gap: 4px; }
+.src-quote { color: var(--text); }
+.src-row { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 4px; }
+.src-card { width: 220px; flex: none; display: flex; flex-direction: column; gap: 6px; padding: 6px; border-radius: var(--r-l); border: 1px solid var(--border); }
+.src-card.on { border-color: var(--b-500); box-shadow: inset 0 0 0 1px var(--b-500); }
+.src-frame { position: relative; width: 100%; max-height: 380px; border-radius: var(--r-m); overflow: hidden; background: #000; cursor: pointer; }
+.src-frame video { width: 100%; height: 100%; object-fit: contain; display: block; }
 .src-play { position: absolute; left: 8px; bottom: 8px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: rgba(0, 0, 0, 0.5); }
 .src-play svg.lucide { color: #fff; }
-.src-back { margin-left: auto; height: 20px; padding: 0 6px; gap: 2px; }
+.src-time { position: absolute; right: 8px; bottom: 10px; color: #fff; font: 550 11px/16px var(--ui); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
+.src-label { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+.src-text { color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }

@@ -8,3 +8,6 @@ export * from "./subject";
 export * from "./grade";
 export * from "./permissions";
 export * from "./text";
+export * from "./preview";
+export * from "./context";
+export * from "./fixes";

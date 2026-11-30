@@ -1,14 +1,10 @@
-import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
-import type { Asset, MediaClip, Montage, MusicMode, Track } from "@cezane/core";
-import { BED_DB, clipEnd, montageDuration, musicMode, stableStringify } from "@cezane/core";
-import { ffmpeg, REPO_DIR, sha256 } from "./proc";
+import { existsSync, renameSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import type { Asset, Bus, MediaClip, Montage, MusicMode } from "@cezane/core";
+import { BED_DB, bedGainDb, busOf, clipEnd, montageDuration, musicMode, stableStringify } from "@cezane/core";
+import { cacheDir, ffmpeg, REPO_DIR, sha256 } from "./proc";
 
-/**
- * Three buses: voice (A-roll and voice tracks, through the voice chain), music (under the voice: bed
- * or sidechain), sfx (straight in, after the ducking, before loudnorm).
- */
-export type Bus = "voice" | "music" | "sfx";
+export type { Bus } from "@cezane/core";
 /** A clip that will be heard, with its fades resolved in seconds (explicit fade, micro-fade or none). */
 export type Audible = { clip: MediaClip; wav: string; bus: Bus; fadeIn: number; fadeOut: number };
 
@@ -39,11 +35,7 @@ export function voiceChain(preset: Montage["audio"]["voice"], model: string | nu
   return { filter, latency };
 }
 
-export function busOf(t: Pick<Track, "kind" | "role">): Bus {
-  if (t.role === "sfx") return "sfx";
-  if (t.role === "music" || (t.kind === "audio" && t.role !== "voice")) return "music";
-  return "voice";
-}
+export { bedGainDb, busOf } from "@cezane/core";
 
 /** b plays the source right where a stops (a split for a zoom, not a cut): no fade between them. */
 function continuous(a: MediaClip, b: MediaClip, fps: number): boolean {
@@ -56,7 +48,8 @@ function continuous(a: MediaClip, b: MediaClip, fps: number): boolean {
   );
 }
 
-export function audibleClips(m: Montage, assets: Map<string, Asset>, wavPath: (a: Asset) => string | undefined): Audible[] {
+/** `wavPath(asset, bus)`: the sound of an asset on a bus (the voice bus may get the voice already processed, see ensureVoice). */
+export function audibleClips(m: Montage, assets: Map<string, Asset>, wavPath: (a: Asset, bus: Bus) => string | undefined): Audible[] {
   const fps = m.settings.fps;
   const out: Audible[] = [];
   for (const t of m.tracks) {
@@ -66,7 +59,7 @@ export function audibleClips(m: Montage, assets: Map<string, Asset>, wavPath: (a
     for (const c of t.clips) {
       if (c.type !== "media" || c.muted || c.volume === 0) continue;
       const a = assets.get(c.assetId);
-      const wav = a && wavPath(a);
+      const wav = a && wavPath(a, bus);
       if (wav) heard.push({ clip: c, wav });
     }
     heard.sort((x, y) => x.clip.start - y.clip.start);
@@ -119,8 +112,10 @@ export type MixOptions = {
 
 /** ffmpeg inputs and filtergraph of the mix, ending on [mix]. Pure, so the tests can read it. */
 export function mixGraph(clips: Audible[], o: MixOptions): { inputs: string[]; graph: string } {
-  const total = o.total.toFixed(3);
-  if (!clips.length) return { inputs: ["-f", "lavfi", "-i", `anullsrc=r=${SR}:cl=stereo`], graph: `[0:a]atrim=duration=${total}[mix]` };
+  // The end is counted in samples, never in timestamps: `apad` then `atrim=duration` sometimes got
+  // frames without timestamps and never stopped (a 105 GB wav filled the disk on 2026-11-29).
+  const samples = Math.round(o.total * SR);
+  if (!clips.length) return { inputs: ["-f", "lavfi", "-i", `anullsrc=r=${SR}:cl=stereo`], graph: `[0:a]atrim=end_sample=${samples}[mix]` };
   const inputs: string[] = [];
   const filters: string[] = [];
   const buses: Record<Bus, string[]> = { voice: [], music: [], sfx: [] };
@@ -146,7 +141,7 @@ export function mixGraph(clips: Audible[], o: MixOptions): { inputs: string[]; g
       // sidechaincompress stops at its shorter input, which cut the music where the voice ended.
       const thr = Math.pow(10, -30 / 20).toFixed(4);
       const ratio = Math.min(20, Math.max(2, Math.abs(o.duckDb) / 1.5)).toFixed(1);
-      filters.push(`[voice]asplit=2[vmix][vkey]`, `[vkey]apad[vpad]`, `[mraw][vpad]sidechaincompress=threshold=${thr}:ratio=${ratio}:attack=30:release=400[music]`);
+      filters.push(`[voice]asplit=2[vmix][vkey]`, `[vkey]apad=whole_len=${samples}[vpad]`, `[mraw][vpad]sidechaincompress=threshold=${thr}:ratio=${ratio}:attack=30:release=400[music]`);
       outs[0] = "[vmix]";
     } else filters.push(`[mraw]${gain}[music]`);
     outs.push("[music]");
@@ -155,19 +150,18 @@ export function mixGraph(clips: Audible[], o: MixOptions): { inputs: string[]; g
     filters.push(mixOf(buses.sfx, "sfx"));
     outs.push("[sfx]");
   }
-  filters.push(`${outs.join("")}${outs.length > 1 ? `amix=inputs=${outs.length}:normalize=0` : "anull"},apad,atrim=duration=${total},aresample=${SR}[mix]`);
+  filters.push(
+    `${outs.join("")}${outs.length > 1 ? `amix=inputs=${outs.length}:normalize=0` : "anull"},asetpts=N/SR/TB,apad=whole_len=${samples},atrim=end_sample=${samples},aresample=${SR}[mix]`,
+  );
   return { inputs, graph: filters.join(";") };
 }
 
-/** Gain (dB) on the music bus that puts it `bedDb` under the voice, from their integrated loudness. */
-export const bedGainDb = (voiceLufs: number, musicLufs: number, bedDb = BED_DB) =>
-  Math.round(Math.min(20, Math.max(-40, voiceLufs - Math.abs(bedDb) - musicLufs)) * 100) / 100;
 
-const clipKey = ({ clip: c, bus, fadeIn, fadeOut }: Audible, assets: Map<string, Asset>) =>
-  [assets.get(c.assetId)!.hash, bus, c.start, c.duration, c.srcIn, c.speed, c.volume, fadeIn, fadeOut];
+const clipKey = ({ clip: c, wav, bus, fadeIn, fadeOut }: Audible, assets: Map<string, Asset>) =>
+  [assets.get(c.assetId)!.hash, basename(wav), bus, c.start, c.duration, c.srcIn, c.speed, c.volume, fadeIn, fadeOut];
 
 /** Cache key of the mixed soundtrack: a change of sound never re-renders images, and vice versa. */
-export function audioKey(m: Montage, assets: Map<string, Asset>, wavPath: (a: Asset) => string | undefined): string {
+export function audioKey(m: Montage, assets: Map<string, Asset>, wavPath: (a: Asset, bus: Bus) => string | undefined): string {
   const clips = audibleClips(m, assets, wavPath).map((a) => clipKey(a, assets));
   const audio = { ...m.audio, duck: musicMode(m.audio), bedDb: m.audio.bedDb ?? BED_DB, chain: voiceChain(m.audio.voice).filter };
   return sha256(stableStringify({ v: 3, fps: m.settings.fps, dur: montageDuration(m), audio, clips }));
@@ -179,7 +173,7 @@ export async function busLoudness(clips: Audible[], o: MixOptions, assets: Map<s
   const file = join(dir, `${sha256(stableStringify({ v: 1, clips: clips.map((a) => clipKey(a, assets)), fps: o.fps, total: o.total, chain: o.voice.filter }))}.lufs.json`);
   if (existsSync(file)) return ((await Bun.file(file).json()) as { lufs: number | null }).lufs ?? undefined;
   const { inputs, graph } = mixGraph(clips, opts);
-  const r = await ffmpeg([...inputs, "-filter_complex", `${graph};[mix]ebur128[out]`, "-map", "[out]", "-f", "null", "-"]);
+  const r = await ffmpeg([...inputs, "-filter_complex", `${graph};[mix]ebur128[out]`, "-map", "[out]", "-f", "null", "-"], { duration: o.total });
   const i = /I:\s+(-?[\d.]+) LUFS/.exec(r.stderr.split("Summary:").at(-1) ?? "");
   const lufs = i && Number(i[1]) > -70 ? Number(i[1]) : null;
   await Bun.write(file, JSON.stringify({ lufs }));
@@ -193,15 +187,17 @@ export async function busLoudness(clips: Audible[], o: MixOptions, assets: Map<s
 export async function mixAudio(
   m: Montage,
   assets: Map<string, Asset>,
-  wavPath: (a: Asset) => string | undefined,
+  wavPath: (a: Asset, bus: Bus) => string | undefined,
   out: string,
   onProgress?: (p: number) => void,
+  /** The voice bus already went through the voice chain, once per rush (ensureVoice): no chain in the mix. */
+  opts: { voiceProcessed?: boolean } = {},
 ): Promise<void> {
   if (existsSync(out)) return;
   const fps = m.settings.fps;
   const dur = montageDuration(m) / fps;
   const clips = audibleClips(m, assets, wavPath);
-  const o: MixOptions = { fps, total: dur, voice: voiceChain(m.audio.voice), mode: musicMode(m.audio), duckDb: m.audio.duckDb };
+  const o: MixOptions = { fps, total: dur, voice: opts.voiceProcessed ? voiceChain("none") : voiceChain(m.audio.voice), mode: musicMode(m.audio), duckDb: m.audio.duckDb };
   const voice = clips.filter((a) => a.bus === "voice");
   const music = clips.filter((a) => a.bus === "music");
   if (o.mode === "bed" && voice.length && music.length) {
@@ -218,7 +214,7 @@ export async function mixAudio(
   // Two-pass loudnorm: measure, then apply linearly. Aims under the -1.5 dBTP delivery ceiling:
   // the AAC encode adds up to ~0.15 dB of true peak (measured on the demo mixes).
   const t = m.audio.targetLufs;
-  const measure = await ffmpeg(["-i", tmp, "-af", `loudnorm=I=${t}:TP=${LOUDNORM_TP}:LRA=11:print_format=json`, "-f", "null", "-"]);
+  const measure = await ffmpeg(["-i", tmp, "-af", `loudnorm=I=${t}:TP=${LOUDNORM_TP}:LRA=11:print_format=json`, "-f", "null", "-"], { duration: dur });
   const json = /\{[\s\S]*?"input_i"[\s\S]*?\}/.exec(measure.stderr)?.[0];
   let ln = `loudnorm=I=${t}:TP=${LOUDNORM_TP}:LRA=11`;
   if (json) {
@@ -231,3 +227,25 @@ export async function mixAudio(
 }
 
 export const audibleDuration = (m: Montage) => Math.max(0, ...m.tracks.flatMap((t) => t.clips.map(clipEnd)));
+
+/** File name of a rush's voice through a preset's chain (the chain's hash: a new chain makes a new file). */
+export const voiceFileName = (preset: Montage["audio"]["voice"]) => `voice-${preset}-${sha256(voiceChain(preset).filter).slice(0, 8)}.wav`;
+
+/**
+ * The whole voice of a rush through a preset's chain, once (cached by source and chain). The player
+ * and the export cut into it: a cut never runs the chain again, and the compressor and the denoiser
+ * run continuously instead of starting over at each shot.
+ */
+export async function ensureVoice(a: Asset, preset: Montage["audio"]["voice"], onProgress?: (p: number) => void): Promise<string | undefined> {
+  if (preset === "none" || !a.derived.audio) return undefined;
+  const dir = cacheDir(a.hash);
+  const name = voiceFileName(preset);
+  if (existsSync(join(dir, name))) return name;
+  const { filter, latency } = voiceChain(preset);
+  // Pad so the chain flushes its last samples, then drop its latency: the voice stays on the lips.
+  const chain = latency ? `apad=pad_len=${latency},${filter},atrim=start_sample=${latency},asetpts=PTS-STARTPTS` : filter;
+  const tmp = join(dir, `${name}.tmp.wav`);
+  await ffmpeg(["-i", join(dir, a.derived.audio), "-af", chain, "-c:a", "pcm_f32le", tmp], { duration: a.duration, onProgress });
+  renameSync(tmp, join(dir, name));
+  return name;
+}

@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { Comment, Job, Project, ProjectsEvent, ProjectSummary, Version } from "@cezane/core";
+import type { Comment, ExportRecord, Job, Project, ProjectsEvent, ProjectSummary } from "@cezane/core";
 import { PACKAGED, REPO_DIR, RenderWorker } from "@cezane/engine";
 import { Cezane } from "./app";
 import { Scheduler } from "./jobs";
@@ -67,7 +67,8 @@ export class Hub {
   private refreshedAt = 0;
 
   constructor(readonly opts: HubOptions) {
-    const demos = opts.demos === false ? [] : Array.isArray(opts.demos) ? opts.demos : demoDirs();
+    // CEZANE_NO_DEMOS=1: a server that must not touch the checkout's demo projects (the benchmark).
+    const demos = opts.demos === false || process.env.CEZANE_NO_DEMOS === "1" ? [] : Array.isArray(opts.demos) ? opts.demos : demoDirs();
     this.registry = new ProjectRegistry({ home: opts.home, demoDirs: demos });
     this.settings = new SettingsStore(this.registry.home);
     this.scheduler = new Scheduler(opts.limits);
@@ -179,14 +180,14 @@ export class Hub {
           projectId: e.id,
           dir: e.path,
           project,
-          versions: readJson<Version[]>(join(e.path, "versions.json"), []),
+          exports: readJson<Record<string, ExportRecord>>(join(e.path, ".cezane/exports.json"), {}),
           comments: readJson<Comment[]>(join(e.path, "comments.json"), []),
           montage: (id) => readMontage(e.path, id),
           activeId: readJson<{ id?: string }>(join(e.path, ".cezane/active-reel.json"), {}).id,
         });
     const icon = ["icon.png", "icon.jpg", "icon.jpeg", "icon.webp"].find((f) => existsSync(join(e.path, f)));
     const montagesDir = join(e.path, "montages");
-    const stamps = [projectFile, join(e.path, "versions.json"), join(e.path, "comments.json")].map(mtime);
+    const stamps = [projectFile, join(e.path, ".cezane/exports.json"), join(e.path, "comments.json")].map(mtime);
     if (existsSync(montagesDir)) for (const f of readdirSync(montagesDir)) if (f.endsWith(".json")) stamps.push(mtime(join(montagesDir, f)));
     const jobs = app ? this.scheduler.jobs(e.id) : [];
     return {

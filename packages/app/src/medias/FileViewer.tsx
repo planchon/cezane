@@ -297,7 +297,7 @@ function FileRow({ f }: { f: ProjectFile }) {
         <span className="nm">{f.name}</span>
         <Badge f={f} />
       </span>
-      <span className="c2">{f.version ? `V${f.version.n}${f.duration ? ` · ${duration(f.duration)}` : ""}` : f.duration && f.kind !== "image" ? duration(f.duration) : "—"}</span>
+      <span className="c2">{f.export ? `export${f.duration ? ` · ${duration(f.duration)}` : ""}` : f.duration && f.kind !== "image" ? duration(f.duration) : "—"}</span>
       <span className="c2">{formatSize(f.size)}</span>
       <span className="c2">{relTime(f.createdAt)}</span>
     </div>

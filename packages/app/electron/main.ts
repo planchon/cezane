@@ -3,11 +3,23 @@ import { spawn } from "node:child_process";
 import type { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } from "electron";
 
 // Where main.cjs runs from. Not __dirname: `bun build` inlines it as the source folder at build time.
-const HERE = dirname(require.main?.filename ?? join(process.resourcesPath, "app/main.cjs"));
+// Electron 45 gives require.main.filename as "electron": then the app folder and its package.json
+// "main" tell (packages/app/dist-electron in dev, Resources/app in the release).
+function mainDir(): string {
+  const f = require.main?.filename;
+  if (f && isAbsolute(f)) return dirname(f);
+  const root = app.getAppPath();
+  try {
+    const main = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { main?: string }).main;
+    if (main) return dirname(join(root, main));
+  } catch {}
+  return existsSync(join(root, "main.cjs")) ? root : join(process.resourcesPath, "app");
+}
+const HERE = mainDir();
 
 const PORT = Number(process.env.CEZANE_PORT ?? 4317);
 const BASE = `http://127.0.0.1:${PORT}`;

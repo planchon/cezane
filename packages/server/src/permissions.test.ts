@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ClaudeEvent, type ClaudePermissions, DEFAULT_PERMISSIONS, LEVEL_PRESETS, type PermissionLevel, type PermissionsView, type ProjectSummary } from "@cezane/core";
-import { tempDir, until } from "../test/helpers";
+import { tempDir, until, StillWorker } from "../test/helpers";
 import { Cezane } from "./app";
 import { startHttp } from "./http";
 import { Hub } from "./hub";
@@ -219,7 +219,7 @@ describe("approve through the MCP endpoint and the API", () => {
 
   beforeAll(async () => {
     Cezane.revealCommand = ["true"];
-    hub = new Hub({ port, home: join(t.dir, "api/Cezane"), demos: false, watch: false });
+    hub = new Hub({ port, home: join(t.dir, "api/Cezane"), demos: false, watch: false, worker: new StillWorker() });
     server = startHttp(hub, port);
     const p = await call<ProjectSummary>("POST", "/api/projects", { name: "Autorisations" });
     pid = p.id;

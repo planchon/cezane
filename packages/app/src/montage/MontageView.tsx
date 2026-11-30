@@ -1,15 +1,14 @@
-import { type Anchor, type Comment, type Montage, type Point, type Region, resolveAnchor, type Version } from "@cezane/core";
-import { ArrowUp, Check, ChevronDown, Columns2, MessageCircle, MousePointer2 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { brandUrl, fileUrl, post } from "../api";
-import { playhead, useApp, useFrame, useVersionMontage } from "../store";
-import { clock, clockShort } from "../ui/format";
-import { usePopover, versionWhen } from "../ui/Pickers";
+import { type Anchor, type Comment, type Montage, montageDuration, type Point, type Region, resolveAnchor, type TimelineProps } from "@cezane/core";
+import { TimelineView } from "@cezane/remotion/src/Timeline";
+import { Player, type PlayerRef } from "@remotion/player";
+import { ArrowUp, MessageCircle, MousePointer2 } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { brandUrl, post } from "../api";
+import { playhead, useApp, useFrame, usePreview } from "../store";
+import { clock } from "../ui/format";
 import { Resizer, usePanelSize } from "../ui/Resizer";
-import { FailureCard } from "../ui/RenderFailure";
 import { attempt } from "../ui/toast";
 import { commentAvatar, shotsOf } from "./clips";
-import { SourcePreview } from "./SourcePreview";
 import { Timeline } from "./Timeline";
 
 type Draft =
@@ -17,22 +16,27 @@ type Draft =
   | { kind: "region"; region: Region; frame: number }
   | { kind: "range"; frame: number; frameEnd?: number };
 
-const frameOf = (t: number, fps: number) => Math.floor(t * fps + 1e-3);
 const STAGE_TOP = 76; // under the floating view switcher (top 12, 40 high) and the reel pill
 
+/**
+ * The montage, live: the Remotion player plays the `Timeline` composition itself (the same code as
+ * the export), on the proxies. Every change shows at once; nothing is rendered to watch it.
+ */
 export function MontageView() {
-  const { state, ui, setUi, version } = useApp();
+  const { state, ui, setUi } = useApp();
+  const preview = usePreview(state);
   const dock = usePanelSize("timeline", 232, 160, () => Math.round(window.innerHeight * 0.6));
-  const montage = useVersionMontage(version, state?.montage);
-  const compareVersion = ui.compare ? compareTarget(state?.versions ?? [], version, ui.compareId) : undefined;
-  const compareMontage = useVersionMontage(compareVersion, undefined);
+  // A new state comes with every job progress: the player only gets a new montage with a new revision.
+  const montage = useMemo(() => state?.montage, [state?.montage.id, state?.revision, state?.montage.name]); // eslint-disable-line react-hooks/exhaustive-deps
   const stage = useRef<HTMLDivElement>(null);
+  const player = useRef<PlayerRef>(null);
   const [box, setBox] = useState({ w: 400, h: 700 });
   const [draft, setDraft] = useState<Draft & { at: { x: number; y: number } }>();
-  const videoA = useRef<HTMLVideoElement>(null);
-  const videoB = useRef<HTMLVideoElement>(null);
-  const fps = version?.fps ?? state?.montage.settings.fps ?? 30;
-  const dims = montage?.settings ?? state?.montage.settings ?? { width: 1080, height: 1920 };
+  const [rate, setRate] = useState(1);
+  const fps = montage?.settings.fps ?? 30;
+  const dims = montage?.settings ?? { width: 1080, height: 1920 };
+  const duration = montage ? montageDuration(montage) : 0;
+  const empty = duration === 0;
 
   useLayoutEffect(() => {
     const el = stage.current;
@@ -45,72 +49,40 @@ export function MontageView() {
 
   // Player API: frame-accurate seek/step, wired to the playhead store.
   useEffect(() => {
-    const v = videoA.current;
-    if (!v || !version?.file) return;
-    let raf = 0;
-    let rvfc = 0;
-    const sync = () => {
-      const b = videoB.current;
-      if (b && Math.abs(b.currentTime - v.currentTime) > 0.5 / fps) b.currentTime = v.currentTime;
-    };
-    const tick = () => {
-      playhead.set(frameOf(v.currentTime, fps), !v.paused);
-      sync();
-    };
-    const loop = () => {
-      tick();
-      if (!v.paused) {
-        if ("requestVideoFrameCallback" in v) rvfc = v.requestVideoFrameCallback(loop);
-        else raf = requestAnimationFrame(loop);
-      }
-    };
-    const onPlay = () => {
-      videoB.current?.play().catch(() => {});
-      loop();
-    };
-    const onPause = () => {
-      videoB.current?.pause();
-      tick();
-    };
-    v.addEventListener("play", onPlay);
-    v.addEventListener("pause", onPause);
-    v.addEventListener("seeked", tick);
-    v.addEventListener("loadedmetadata", tick);
+    const p = player.current;
+    if (!p || empty) return;
+    const max = Math.max(0, duration - 1);
+    const onFrame = (e: { detail: { frame: number } }) => playhead.set(e.detail.frame, p.isPlaying());
+    const onState = () => playhead.set(p.getCurrentFrame(), p.isPlaying());
+    p.addEventListener("frameupdate", onFrame);
+    p.addEventListener("play", onState);
+    p.addEventListener("pause", onState);
+    p.addEventListener("ended", onState);
+    p.addEventListener("seeked", onState);
+    // Keep the frame the timeline shows (another reel, a shorter montage after a cut).
+    const f = Math.min(playhead.get(), max);
+    if (f !== p.getCurrentFrame()) p.seekTo(f);
     playhead.register({
-      seek: (f) => {
-        const max = (version.durationFrames ?? 1) - 1;
-        const clamped = Math.max(0, Math.min(max, Math.round(f)));
-        v.currentTime = (clamped + 0.5) / fps;
-        if (videoB.current) videoB.current.currentTime = v.currentTime;
+      seek: (frame) => {
+        const clamped = Math.max(0, Math.min(max, Math.round(frame)));
+        p.seekTo(clamped);
         playhead.set(clamped);
       },
-      toggle: () => (v.paused ? v.play().catch(() => {}) : v.pause()),
-      playing: () => !v.paused,
+      toggle: () => p.toggle(),
+      playing: () => p.isPlaying(),
     });
     return () => {
-      cancelAnimationFrame(raf);
-      if (rvfc && "cancelVideoFrameCallback" in v) v.cancelVideoFrameCallback(rvfc);
-      v.removeEventListener("play", onPlay);
-      v.removeEventListener("pause", onPause);
-      v.removeEventListener("seeked", tick);
-      v.removeEventListener("loadedmetadata", tick);
+      p.removeEventListener("frameupdate", onFrame);
+      p.removeEventListener("play", onState);
+      p.removeEventListener("pause", onState);
+      p.removeEventListener("ended", onState);
+      p.removeEventListener("seeked", onState);
       playhead.register(undefined);
     };
-  }, [version?.id, version?.file, fps, version?.durationFrames, ui.compare]);
+  }, [empty, duration, montage?.id]);
 
-  // Keep the current frame when switching version.
-  useEffect(() => {
-    const f = playhead.get();
-    const v = videoA.current;
-    if (v) v.addEventListener("loadedmetadata", () => playhead.seek(f), { once: true });
-  }, [version?.id]);
-
-  // A rush played from the Texte panel takes the stage: the version pauses, its keys go to the rush.
-  const previewing = useRef(false);
-  previewing.current = Boolean(ui.preview);
-  useEffect(() => {
-    if (ui.preview) videoA.current?.pause();
-  }, [ui.preview]);
+  const claudeEditing = useRef(false);
+  claudeEditing.current = Boolean(state?.claude.running && state.claude.montageId === montage?.id && !state.claude.takes);
 
   // Transport keys: Space, ←/→, J/K/L.
   useEffect(() => {
@@ -120,9 +92,17 @@ export function MontageView() {
       rewind = undefined;
     };
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest("input, textarea, select") || e.metaKey || e.ctrlKey || previewing.current) return;
-      const v = videoA.current;
-      if (!v) return;
+      if ((e.target as HTMLElement).closest("input, textarea, select")) return;
+      // ⌘Z / Ctrl+Z: undo the last change of the montage (a new revision, nothing is lost), from
+      // any panel; not while Claude edits this reel (its repeated-takes pass leaves it free).
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (!claudeEditing.current) void attempt(() => post("/api/undo"), "Modification annulée");
+        return;
+      }
+      if (e.metaKey || e.ctrlKey) return;
+      const p = player.current;
+      if (!p) return;
       const k = e.key.toLowerCase();
       if (e.key === " ") {
         e.preventDefault();
@@ -130,20 +110,20 @@ export function MontageView() {
         playhead.toggle();
       } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         e.preventDefault();
-        v.pause();
+        p.pause();
         playhead.seek(playhead.get() + (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 10 : 1));
       } else if (k === "k") {
         stopRewind();
-        v.pause();
+        p.pause();
       } else if (k === "l") {
         stopRewind();
-        if (!v.paused) v.playbackRate = Math.min(4, v.playbackRate * 2);
+        if (p.isPlaying()) setRate((r) => Math.min(4, r * 2));
         else {
-          v.playbackRate = 1;
-          v.play().catch(() => {});
+          setRate(1);
+          p.play();
         }
       } else if (k === "j") {
-        v.pause();
+        p.pause();
         stopRewind();
         rewind = setInterval(() => {
           const f = playhead.get() - 1;
@@ -159,93 +139,89 @@ export function MontageView() {
     };
   }, [fps]);
 
-  // Screen size: fit the montage aspect ratio, two screens side by side in A/B mode.
-  const count = compareVersion ? 2 : 1;
+  // Screen size: fit the montage aspect ratio.
   const aspect = dims.width / dims.height;
-  const maxW = (box.w - (count - 1) * 32) / count;
-  const screenH = Math.max(120, Math.min(box.h, maxW / aspect));
+  const screenH = Math.max(120, Math.min(box.h, box.w / aspect));
   const screenW = screenH * aspect;
-  const soloH = Math.max(120, Math.min(box.h, box.w / aspect));
 
-  const openComposer = useCallback(
-    (d: Draft, at: { x: number; y: number }) => {
-      videoA.current?.pause();
-      setDraft({ ...d, at });
-    },
-    [],
-  );
+  const openComposer = useCallback((d: Draft, at: { x: number; y: number }) => {
+    player.current?.pause();
+    setDraft({ ...d, at });
+  }, []);
 
   const submit = async (text: string) => {
-    if (!draft || !version) return;
+    if (!draft || !montage || !state) return;
+    // On the montage as it is now; the server renders the snapshot of that exact frame.
     const anchor: Anchor = {
       kind: "montage",
-      montageId: version.montageId,
-      versionId: version.id,
+      montageId: montage.id,
+      revision: state.revision,
       frame: draft.frame,
       ...(draft.kind === "pin" ? { pin: draft.pin } : draft.kind === "region" ? { region: draft.region } : { frameEnd: draft.frameEnd }),
     };
-    const snapshot = captureFrame(videoA.current);
-    const c = await attempt(() => post<Comment>("/api/comments", { anchor, text, snapshot }));
+    const c = await attempt(() => post<Comment>("/api/comments", { anchor, text }));
     if (c) setUi({ commentId: c.id, panel: "comments" });
     setDraft(undefined);
   };
 
-  const noVersion = !version?.file;
+  const inputProps = useMemo<TimelineProps | undefined>(
+    () => (montage ? { montage, assets: preview?.assets ?? {}, luts: preview?.luts, audio: true } : undefined),
+    [montage, preview],
+  );
 
   return (
     <>
       <div className="cv" ref={stage}>
-        {ui.preview && <SourcePreview w={soloH * aspect} h={soloH} top={STAGE_TOP} />}
-        <div style={{ display: ui.preview ? "none" : "contents" }}>
-        {version?.status === "error" ? (
-          <div className="no-version fail-stage-wrap">
-            <FailureCard version={version} variant="stage" />
-          </div>
-        ) : noVersion ? (
+        {empty || !inputProps ? (
           <div className="no-version">
             <img src={brandUrl("mood-montage.png")} alt="" onError={(e) => (e.currentTarget.style.display = "none")} />
-            <div className="t13 s">
-              {version?.status === "rendering" ? `Rendu de V${version.n} en cours… ${Math.round(version.progress * 100)} %` : "Pas encore de version rendue"}
-            </div>
-            <div>Importe des rushes, demande un montage à Claude, puis clique sur « Rendre ».</div>
+            <div className="t13 s">Le montage est vide</div>
+            <div>Importe des rushes, puis demande un montage à Claude.</div>
           </div>
         ) : (
           <div className="stage" style={{ paddingTop: STAGE_TOP }}>
-            {compareVersion && (
-              <Screen
-                head={<ComparePicker current={version!} chosen={compareVersion} />}
-                version={compareVersion}
-                montage={compareMontage}
-                w={screenW}
-                h={screenH}
-                videoRef={videoB}
-                muted
-                interactive={false}
-              />
-            )}
             <Screen
-              label={compareVersion ? `Après · V${version!.n}` : undefined}
-              version={version!}
-              montage={montage}
+              montage={montage!}
               w={screenW}
               h={screenH}
-              videoRef={videoA}
-              interactive
               stageRef={stage}
               onDraft={openComposer}
               draft={draft}
+              preparing={state?.preparing.length ?? 0}
+              player={
+                <Player
+                  ref={player}
+                  component={TimelineView}
+                  inputProps={inputProps}
+                  durationInFrames={Math.max(1, duration)}
+                  fps={fps}
+                  compositionWidth={dims.width}
+                  compositionHeight={dims.height}
+                  style={{ width: screenW, height: screenH }}
+                  controls={false}
+                  clickToPlay={false}
+                  doubleClickToFullscreen={false}
+                  spaceKeyToPlayOrPause={false}
+                  moveToBeginningWhenEnded={false}
+                  // Each shot is mounted 1 s before it starts, hidden and already on its first frame:
+                  // without it, a cut shows black while the next shot's video seeks (never in an export).
+                  defaultPremountInSeconds={1}
+                  playbackRate={rate}
+                  acknowledgeRemotionLicense
+                />
+              }
             />
           </div>
         )}
-        </div>
-        {draft && <Composer draft={draft} fps={fps} versionN={version?.n} onCancel={() => setDraft(undefined)} onSubmit={submit} />}
+        {draft && <Composer draft={draft} fps={fps} onCancel={() => setDraft(undefined)} onSubmit={submit} />}
         <Toolbar />
       </div>
       <div className="dock-b" style={{ height: dock.size }}>
         <Resizer edge="top" panel={dock} grip />
         <Timeline
           montage={montage}
-          version={version}
+          changes={state?.session?.changed}
+          preparing={state?.preparing}
           onRangeComment={(a, b) => {
             const r = stage.current?.getBoundingClientRect();
             openComposer(b > a ? { kind: "range", frame: a, frameEnd: b } : { kind: "range", frame: a }, { x: (r?.width ?? 600) / 2 - 132, y: (r?.height ?? 600) - 240 });
@@ -257,100 +233,24 @@ export function MontageView() {
   );
 }
 
-/** Rendered versions older than `v`, newest first. */
-function olderReady(versions: Version[], v?: Version) {
-  if (!v) return [];
-  return versions.filter((x) => x.n < v.n && x.status === "ready" && x.file).sort((a, b) => b.n - a.n);
-}
-
-/** The left side of A/B: the version picked in the menu if it is older than the shown one, else N-1. */
-function compareTarget(versions: Version[], v: Version | undefined, chosenId?: string) {
-  const older = olderReady(versions, v);
-  return older.find((x) => x.id === chosenId) ?? older[0];
-}
-
-/** "Avant · V6 ▾" above the left screen: picks which older version to compare with the shown one. */
-function ComparePicker({ current, chosen }: { current: Version; chosen: Version }) {
-  const { state, setUi } = useApp();
-  const { open, setOpen, ref } = usePopover();
-  const older = olderReady(state?.versions ?? [], current);
-  return (
-    <div className="cpick" ref={ref}>
-      <button className={`cpick-btn ${open ? "on" : ""}`} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title="Choisir la version à comparer">
-        Avant · V{chosen.n}
-        <ChevronDown size={12} />
-      </button>
-      {open && (
-        <div className="pop menu vmenu scroll" role="menu" style={{ top: 22, left: 0 }}>
-          {older.map((v) => {
-            const on = v.id === chosen.id;
-            return (
-              <button
-                key={v.id}
-                role="menuitemradio"
-                aria-checked={on}
-                className="menu-item tall"
-                onClick={() => {
-                  setUi({ compareId: v.id });
-                  setOpen(false);
-                }}
-              >
-                <span className="chk">{on && <Check size={12} />}</span>
-                <span className="vtxt">
-                  <span className="vrow">
-                    <span className="s">V{v.n}</span>
-                    <span className="c2">
-                      {versionWhen(v)} · {clockShort(v.durationFrames, v.fps)}
-                    </span>
-                    {v.n === current.n - 1 && <span className="c2 by">précédente</span>}
-                  </span>
-                  {v.summary && <span className="c2 sum">{v.summary}</span>}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** JPEG of the displayed frame, at most 540 px wide. */
-function captureFrame(v: HTMLVideoElement | null): string | undefined {
-  if (!v || !v.videoWidth) return undefined;
-  try {
-    const scale = Math.min(1, 540 / v.videoWidth);
-    const c = document.createElement("canvas");
-    c.width = Math.round(v.videoWidth * scale);
-    c.height = Math.round(v.videoHeight * scale);
-    c.getContext("2d")!.drawImage(v, 0, 0, c.width, c.height);
-    return c.toDataURL("image/jpeg", 0.82);
-  } catch {
-    return undefined;
-  }
-}
-
 type ScreenProps = {
-  label?: string;
-  head?: ReactNode;
-  version: Version;
-  montage?: Montage;
+  montage: Montage;
   w: number;
   h: number;
-  videoRef: React.RefObject<HTMLVideoElement | null>;
-  muted?: boolean;
-  interactive: boolean;
+  player: React.ReactNode;
+  preparing: number;
   stageRef?: React.RefObject<HTMLDivElement | null>;
   onDraft?: (d: Draft, at: { x: number; y: number }) => void;
   draft?: Draft;
 };
 
-function Screen({ label, head, version, montage, w, h, videoRef, muted, interactive, stageRef, onDraft, draft }: ScreenProps) {
+function Screen({ montage, w, h, player, preparing, stageRef, onDraft, draft }: ScreenProps) {
   const { ui, setUi, state } = useApp();
   const frame = useFrame();
   const overlay = useRef<HTMLDivElement>(null);
   const [rect, setRect] = useState<Region>();
-  const fps = version.fps;
+  const interactive = true;
+  const fps = montage.settings.fps;
 
   const norm = (e: { clientX: number; clientY: number }) => {
     const r = overlay.current!.getBoundingClientRect();
@@ -395,21 +295,23 @@ function Screen({ label, head, version, montage, w, h, videoRef, muted, interact
       })
     : [];
 
-  // Label above the frame: the version, then what is said at the playhead (or the version summary).
+  // Label above the frame: the time, then what is said at the playhead; what is being prepared.
   const shots = useMemo(() => shotsOf(montage), [montage]);
   const shot = shots.find((s) => frame >= s.clip.start && frame < s.clip.start + s.clip.duration);
-  const caption = shot?.phrase ?? version.summary;
 
   return (
     <div className="fw">
-      <div className={`fl ${head ? "has-pick" : ""}`} style={{ maxWidth: w }}>
-        {head ?? <b>{label ?? `V${version.n}`}</b>}
-        <span className="ell">{caption}</span>
+      <div className="fl" style={{ maxWidth: w }}>
+        <b>{clock(frame, fps)}</b>
+        <span className="ell">{shot?.phrase ?? ""}</span>
+        {preparing > 0 && (
+          <span className="c2 prep" title="Détourage ou voix en préparation : ces plans s'affichent tels quels en attendant">
+            préparation · {preparing}
+          </span>
+        )}
       </div>
     <div className="fr" style={{ width: w, height: h, overflow: "visible" }}>
-      <div style={{ position: "absolute", inset: 0, overflow: "hidden" }}>
-        <video ref={videoRef} src={fileUrl(version.file!)} muted={muted} playsInline preload="auto" />
-      </div>
+      <div style={{ position: "absolute", inset: 0, overflow: "hidden" }}>{player}</div>
       <div style={{ position: "absolute", inset: 0 }}>
         <div ref={overlay} className={`overlay ${interactive ? ui.tool : ""}`} onPointerDown={onDown}>
           {visible.map((c) => <Mark key={c.id} c={c} active={ui.commentId === c.id} onClick={() => setUi({ commentId: c.id, panel: "comments" })} />)}
@@ -435,20 +337,20 @@ function Mark({ c, active, onClick }: { c: Comment; active: boolean; onClick: ()
   const av = commentAvatar(c);
   const stop = (e: React.PointerEvent) => e.stopPropagation();
   const pin = (style?: React.CSSProperties) => (
-    <div className={`pin ${active ? "on" : ""}`} style={style} onPointerDown={stop} onClick={onClick} title={c.thread[0]?.text}>
+    <div className={`pin ${active ? "on" : ""}`} style={style} onPointerDown={stop} onClick={onClick} title={c.text}>
       <span className={`av ${av.cls}`}>{av.letter}</span>
     </div>
   );
   if (c.anchor.region)
     return (
-      <div className={`zone ${c.status === "validated" ? "done" : ""} ${active ? "on" : ""}`} style={pct(c.anchor.region)} onPointerDown={stop} onClick={onClick} title={c.thread[0]?.text}>
+      <div className={`zone ${active ? "on" : ""}`} style={pct(c.anchor.region)} onPointerDown={stop} onClick={onClick} title={c.text}>
         {pin()}
       </div>
     );
   return pin({ left: `${c.anchor.pin!.x * 100}%`, top: `${c.anchor.pin!.y * 100}%` });
 }
 
-function Composer({ draft, fps, versionN, onCancel, onSubmit }: { draft: Draft & { at: { x: number; y: number } }; fps: number; versionN?: number; onCancel: () => void; onSubmit: (text: string) => Promise<void> }) {
+function Composer({ draft, fps, onCancel, onSubmit }: { draft: Draft & { at: { x: number; y: number } }; fps: number; onCancel: () => void; onSubmit: (text: string) => Promise<void> }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const send = async () => {
@@ -458,7 +360,6 @@ function Composer({ draft, fps, versionN, onCancel, onSubmit }: { draft: Draft &
     setBusy(false);
   };
   const where = [
-    versionN ? `V${versionN}` : undefined,
     draft.kind === "range" && draft.frameEnd !== undefined ? `${clock(draft.frame, fps)} → ${clock(draft.frameEnd, fps)}` : clock(draft.frame, fps),
     draft.kind === "pin" ? "épingle" : draft.kind === "region" ? "zone" : undefined,
   ]
@@ -501,10 +402,9 @@ function Composer({ draft, fps, versionN, onCancel, onSubmit }: { draft: Draft &
   );
 }
 
-/** Floating toolbar: select and comment, then the A/B comparison. Transport lives in the timeline header. */
+/** Floating toolbar: select and comment. Transport lives in the timeline header. */
 function Toolbar() {
-  const { ui, setUi, state } = useApp();
-  const canCompare = (state?.versions.filter((v) => v.status === "ready" && v.file).length ?? 0) >= 2;
+  const { ui, setUi } = useApp();
   return (
     <div className="tb">
       <button className={`t ${ui.tool === "select" ? "on" : ""}`} title="Sélection (V)" onClick={() => setUi({ tool: "select" })}>
@@ -512,10 +412,6 @@ function Toolbar() {
       </button>
       <button className={`t ${ui.tool === "comment" ? "on" : ""}`} title="Commentaire (C) : clic = épingle, glisser = zone, glisser sur la règle = plage" onClick={() => setUi({ tool: "comment" })}>
         <MessageCircle size={16} />
-      </button>
-      <span className="dv" />
-      <button className={`t ${ui.compare ? "on" : ""}`} disabled={!canCompare} title="Comparer deux versions côte à côte (A/B)" onClick={() => setUi((u) => ({ compare: !u.compare, compareId: undefined }))}>
-        <Columns2 size={16} />
       </button>
     </div>
   );

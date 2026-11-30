@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Asset, Montage, ServerState, Version } from "@cezane/core";
+import type { Asset, ExportRecord, Montage, ServerState } from "@cezane/core";
 import { CACHE_DIR, ffmpeg, RenderLog, RenderWorker, renderLog, withRenderLog } from "@cezane/engine";
 import { tempDir, until } from "../test/helpers";
 import { Cezane } from "./app";
@@ -83,9 +83,9 @@ describe("classification", () => {
   });
 
   test("the repair prompt carries the error, the log and the instructions", () => {
-    const v = { id: "v7", n: 3, revision: 4 } as Version;
-    const p = repairPrompt({ version: v, failure: { kind: "technical", message: "LUT not found: drame2" }, log: "$ ffmpeg -i x\nboom", revisionNow: 5 });
-    expect(p).toContain("V3 (v7)");
+    const v = { montageId: "m_1", revision: 4 } as ExportRecord;
+    const p = repairPrompt({ record: v, failure: { kind: "technical", message: "LUT not found: drame2" }, log: "$ ffmpeg -i x\nboom", revisionNow: 5 });
+    expect(p).toContain("The export of the montage failed");
     expect(p).toContain("LUT not found: drame2");
     expect(p).toContain("boom");
     expect(p).toContain("revision 4");
@@ -111,20 +111,31 @@ describe("render log", () => {
     expect(log.all()).not.toContain("frame=");
   });
 
-  test("store: a render cut by a restart is interrupted; old failures get a kind", () => {
+  test("store: an export cut by a restart is interrupted", () => {
     const store = ProjectStore.init(join(t.dir, "legacy"), "Legacy");
-    const base = { montageId: store.activeId, revision: 0, author: "user", summary: "", progress: 0, montageFile: "x.json", durationFrames: 30, fps: 30, createdAt: new Date().toISOString() };
-    writeFileSync(store.path(".cezane/renders/v1.log"), "Rendu V1\n[remotion] segment 0–30\n");
+    const base = { montageId: store.activeId, revision: 0, progress: 0, durationFrames: 30, fps: 30, segmentKeys: [], createdAt: new Date().toISOString() };
+    writeFileSync(store.path(".cezane/exports.json"), JSON.stringify({ [store.activeId]: { ...base, status: "rendering" } }));
+    const s = new ProjectStore(store.dir).load();
+    expect(s.exports[store.activeId]).toMatchObject({ status: "error", failure: { kind: "interrupted" } });
+  });
+
+  test("store: versions of an older project are dropped, comments point at their revision", () => {
+    const store = ProjectStore.init(join(t.dir, "versions"), "Versions");
+    mkdirSync(store.path(".cezane/renders"), { recursive: true });
+    writeFileSync(store.path(".cezane/renders/v1.mp4"), "x");
+    writeFileSync(store.path("versions.json"), JSON.stringify([{ id: "v1", n: 1, revision: 3 }, { id: "v2", n: 2, revision: 7 }]));
+    const anchor = { kind: "montage", montageId: store.activeId, versionId: "v1", frame: 12 };
     writeFileSync(
-      store.path("versions.json"),
-      JSON.stringify([
-        { ...base, id: "v1", n: 1, status: "rendering" },
-        { ...base, id: "v2", n: 2, status: "error", error: "ffmpeg failed (1): x" },
-      ]),
+      store.path("comments.json"),
+      JSON.stringify([{ id: "k_1", n: 1, status: "fixed", anchor, thread: [{ author: "claude", text: "ok", at: "2026-11-29T00:00:00Z", versionId: "v2" }], fixedIn: "v2", createdAt: "2026-11-29T00:00:00Z" }]),
     );
     const s = new ProjectStore(store.dir).load();
-    expect(s.versions[0]).toMatchObject({ status: "error", failure: { kind: "interrupted", logTail: "Rendu V1\n[remotion] segment 0–30" } });
-    expect(s.versions[1]!.failure).toMatchObject({ kind: "technical", message: "ffmpeg failed (1): x" });
+    expect(s.comments[0]!.anchor).toMatchObject({ revision: 3, frame: 12 });
+    // The thread with Claude is gone: its last reply is the note, "fixed" is done.
+    expect(s.comments[0]).toMatchObject({ status: "done", doneAt: 7, note: "ok" });
+    expect(existsSync(store.path("versions.json"))).toBe(false);
+    expect(existsSync(store.path(".cezane/backup/versions.json"))).toBe(true);
+    expect(existsSync(store.path(".cezane/renders"))).toBe(false);
   });
 });
 
@@ -160,8 +171,8 @@ describe("routes", () => {
     const text = await r.text();
     return { status: r.status, data: (r.headers.get("content-type")?.includes("json") ? JSON.parse(text) : text) as T };
   };
-  const version = (id: string) => app.store.versions.find((v) => v.id === id)!;
-  const settled = (id: string) => until(() => version(id).status !== "rendering" && version(id), 10_000, `${id} settled`);
+  const record = (reel = app.store.activeId) => app.store.exports[reel]!;
+  const settled = (reel = app.store.activeId) => until(() => record(reel)?.status !== "rendering" && record(reel), 10_000, `${reel} settled`);
 
   beforeAll(() => {
     // A fake `claude`: records its arguments, says one thing, ends well (no real Claude turn).
@@ -191,80 +202,74 @@ describe("routes", () => {
     app.store.project.assets.push(a);
     app.store.saveProject();
     expect((await call("POST", "/edit", { ops: [{ op: "add_clip", track: "t_main", clip: { type: "media", assetId: a.id, start: 0, duration: 30 } }] })).status).toBe(200);
-    const v = (await call<Version>("POST", "/render", {})).data;
-    const done = await settled(v.id);
+    expect((await call<ExportRecord>("POST", "/export", {})).data.status).toBe("rendering");
+    const done = await settled();
     expect(done.status).toBe("error");
     expect(done.failure).toMatchObject({ kind: "missing", assetIds: [a.id], message: `Fichier introuvable : ${a.file.split("/").at(-1)}` });
     expect(done.error).toBe(done.failure!.message);
-    const log = (await call<string>("GET", `/versions/${v.id}/log`)).data;
-    expect(log).toContain(`Rendu V${v.n}`);
+    const log = (await call<string>("GET", "/export/log")).data;
+    expect(log).toContain("Export · révision");
     expect(log).toContain("Fichier introuvable");
 
-    const r = await call<{ removed: number; revision: number }>("POST", `/versions/${v.id}/remove-clips`, {});
+    const r = await call<{ removed: number; revision: number }>("POST", "/export/remove-clips", {});
     expect(r.data.removed).toBe(1);
     const st = (await call<ServerState>("GET", "/state")).data;
     expect(st.montage.tracks.find((x) => x.id === "t_main")!.clips).toHaveLength(0);
     expect(st.revision).toBe(r.data.revision);
-    expect((await call<{ removed: number }>("POST", `/versions/${v.id}/remove-clips`, {})).data.removed).toBe(0);
+    expect((await call<{ removed: number }>("POST", "/export/remove-clips", {})).data.removed).toBe(0);
   });
 
-  test("an ffmpeg error: technical, with the log tail; retry renders the same version again", async () => {
+  test("an ffmpeg error: technical, with the log tail; exporting again replaces the failed export", async () => {
     await call("POST", "/edit", { ops: [{ op: "add_clip", track: "t_gfx", clip: { type: "graphic", component: "Title", start: 0, duration: 30, props: { text: "Bonjour" } } }] });
     worker.mode = "ffmpeg";
-    const v = (await call<Version>("POST", "/render", {})).data;
-    const done = await settled(v.id);
+    await call("POST", "/export", {});
+    const done = await settled();
     expect(done.failure!.kind).toBe("technical");
     expect(done.failure!.message).toContain("ffmpeg failed");
     expect(done.failure!.transient).toBeUndefined();
     expect(done.failure!.logTail).toContain("[remotion] segment (fake)");
     expect(done.failure!.logTail).toContain("segment-input.mov");
-    expect(existsSync(app.store.path(".cezane/renders", `${v.id}.log`))).toBe(true);
+    expect(existsSync(app.store.path(".cezane/exports", `${app.store.activeId}.log`))).toBe(true);
 
-    const count = app.store.versions.length;
     worker.mode = "crash";
-    const again = await call<Version>("POST", `/versions/${v.id}/retry`);
+    const again = await call<ExportRecord>("POST", "/export");
     expect(again.status).toBe(200);
-    expect(again.data).toMatchObject({ id: v.id, n: v.n, status: "rendering" });
+    expect(again.data).toMatchObject({ status: "rendering" });
     expect(again.data.failure).toBeUndefined();
-    const second = await settled(v.id);
-    expect(app.store.versions.length).toBe(count);
-    expect(second.failure).toMatchObject({ kind: "technical", transient: true, message: "render worker exited (null)" });
-    // Only a failed version can be retried or repaired.
-    expect((await call("POST", "/versions/v999/retry")).status).toBe(404);
+    expect((await settled()).failure).toMatchObject({ kind: "technical", transient: true, message: "render worker exited (null)" });
   });
 
-  test("a render cancelled before it ran (project closing) is interrupted", async () => {
+  test("an export cancelled before it ran (project closing) is interrupted", async () => {
     worker.mode = "gate";
     worker.gate = Promise.withResolvers<void>();
-    const first = (await call<Version>("POST", "/render", {})).data;
-    const queued = (await call<Version>("POST", "/render", {})).data; // one render per project at a time: queued
-    await until(() => app.jobs.list.some((j) => j.status === "queued"), 5000, "queued render");
+    const other = app.createReel("Deuxième", false).id;
+    await call("POST", "/export", {});
+    app.exportReel(other); // one export per project at a time: queued
+    await until(() => app.jobs.list.some((j) => j.status === "queued"), 5000, "queued export");
     hub.scheduler.cancelProject(pid);
-    const cut = await settled(queued.id);
-    expect(cut.failure!.kind).toBe("interrupted");
+    expect((await settled(other)).failure!.kind).toBe("interrupted");
     worker.gate.resolve();
-    expect((await settled(first.id)).failure!.kind).toBe("technical");
+    expect((await settled()).failure!.kind).toBe("technical");
   });
 
-  test("repair starts a Claude session with the error; nothing changed → the version renders again", async () => {
+  test("repair starts a Claude session with the error, with the project summary; then the reel exports again", async () => {
     worker.mode = "crash";
-    const v = (await call<Version>("POST", "/render", {})).data;
-    const failedAt = (await settled(v.id)).createdAt;
-    await Bun.sleep(5); // the re-render gets a later createdAt
-    const r = await call<{ ok: boolean }>("POST", `/versions/${v.id}/repair`);
+    await call("POST", "/export", {});
+    const failedAt = (await settled()).createdAt;
+    await Bun.sleep(5); // the new export gets a later createdAt
+    const r = await call<{ ok: boolean }>("POST", "/export/repair");
     expect(r.status).toBe(200);
-    expect(app.state().claude).toMatchObject({ running: true, repairing: v.id, task: `Réparer le rendu V${v.n}` });
-    expect((await call("POST", `/versions/${v.id}/repair`)).status).toBe(409); // Claude is busy
+    expect(app.state().claude).toMatchObject({ running: true, repairing: app.store.activeId, task: "Réparer l'export" });
+    expect((await call("POST", "/export/repair")).status).toBe(409); // Claude is busy
     await until(() => existsSync(claudeArgs) && !app.claude.running, 10_000, "claude ends");
     const args = readFileSync(claudeArgs, "utf8");
-    expect(args).toContain(`The render of version V${v.n} (${v.id}) failed`);
+    expect(args).toContain("The export of the montage failed");
     expect(args).toContain("render worker exited (null)");
     expect(args).toContain("[remotion] segment (fake)");
-    // The montage did not change: the same version is rendered again, then fails again here.
-    await until(() => version(v.id).createdAt !== failedAt, 5000, "re-render");
-    expect((await settled(v.id)).failure!.kind).toBe("technical");
+    expect(args).toContain("Project summary (the same as `overview`)");
+    // The session is over: the reel is exported again, and fails again here.
+    await until(() => record().createdAt !== failedAt, 5000, "export again");
+    expect((await settled()).failure!.kind).toBe("technical");
     expect(app.state().claude.repairing).toBeUndefined();
-    // A ready (or unknown) version cannot be repaired.
-    expect((await call("POST", "/versions/v999/repair")).status).toBe(404);
   });
 });

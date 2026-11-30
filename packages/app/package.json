@@ -11,11 +11,16 @@
   },
   "dependencies": {
     "@cezane/core": "workspace:*",
+    "@cezane/remotion": "workspace:*",
     "@fontsource-variable/fraunces": "^5.2.8",
     "@fontsource-variable/inter": "^5.2.8",
+    "@remotion/effects": "4.0.543",
+    "@remotion/media": "4.0.543",
+    "@remotion/player": "4.0.543",
     "lucide-react": "^1.73.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "remotion": "4.0.543",
     "tldraw": "^5.6.0"
   },
   "devDependencies": {

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { assetMedia } from "../api";
 import { ClaudePanel } from "../panels/RightPanel";
 import { useApp } from "../store";
-import { renderVersion } from "../ui/actions";
+import { exportReel } from "../ui/actions";
 import { relTime } from "../ui/format";
 import { Resizer, usePanelSize } from "../ui/Resizer";
 import { useMedias } from "./context";
@@ -42,11 +42,11 @@ export function FilePanel({ view }: { view: PanelView }) {
   );
 }
 
-/** Avatars (you, Claude) and Rendre, as in the other views. */
+/** Avatars (you, Claude) and Exporter, as in the other views. */
 function Head({ onClaude }: { onClaude: () => void }) {
   const { state, connected } = useApp();
   const claude = state?.claude;
-  const rendering = state?.versions.some((v) => v.status === "rendering");
+  const rendering = state?.export?.status === "rendering";
   return (
     <div className="rh">
       <div className="sp" />
@@ -63,9 +63,9 @@ function Head({ onClaude }: { onClaude: () => void }) {
           C
         </button>
       </div>
-      <button className="btn pri" disabled={!state || rendering} onClick={() => void renderVersion()} title="Rendre une nouvelle version du montage">
+      <button className="btn pri" disabled={!state || rendering} onClick={() => void exportReel()} title="Exporter le montage en pleine résolution dans Exports/ (remplace l'export précédent)">
         {rendering && <Loader2 size={12} className="spin" />}
-        Rendre
+        Exporter
       </button>
     </div>
   );
@@ -112,8 +112,8 @@ function FileDetails({ f, view }: { f: ProjectFile; view: PanelView }) {
         : f.capture.source === "web"
           ? "capture web"
           : "déposé dans Captures"
-      : f.version
-        ? `rendu V${f.version.n}`
+      : f.export
+        ? `export de « ${f.export.name} »`
         : f.provenance?.type === "import"
           ? "importé"
           : undefined;
@@ -200,14 +200,6 @@ function FileDetails({ f, view }: { f: ProjectFile; view: PanelView }) {
           </div>
         </div>
       )}
-      {f.version?.summary && (
-        <div className="sec">
-          <div className="sh">Version V{f.version.n}</div>
-          <div className="pad">
-            <div className="md-ta">{f.version.summary}</div>
-          </div>
-        </div>
-      )}
       <div className="sec last">
         <div className="pad md-acts">
           <button className="btn lg" onClick={() => void reveal({ path: f.path })}>
@@ -245,8 +237,8 @@ function MissingInfo({ assetId }: { assetId: string }) {
   if (!x) return <div className="empty" style={{ paddingTop: 12 }}>Fichier introuvable.</div>;
   const montages = state?.project.montages ?? [];
   const used = x.usedIn.map((id) => montages.find((y) => y.id === id)?.name ?? id);
-  // A render failed for it: its cache is gone too, the reel cannot render without it.
-  const blocked = state?.versions.find((v) => v.status === "error" && v.failure?.kind === "missing" && v.failure.assetIds?.includes(assetId));
+  // An export failed for it: its cache is gone too, the reel cannot export without it.
+  const blocked = state?.export?.status === "error" && state.export.failure?.kind === "missing" && state.export.failure.assetIds?.includes(assetId) ? state.export : undefined;
   return (
     <div className="rp-body scroll md-info">
       <div className="md-pvw">
@@ -273,7 +265,7 @@ function MissingInfo({ assetId }: { assetId: string }) {
       </div>
       <div className="sec last">
         <div className="pad c2" style={{ paddingTop: 12 }}>
-          {blocked ? `Son cache a disparu aussi : V${blocked.n} n'a pas pu être rendue sans lui.` : "Les rendus continuent depuis le cache."} Remets le fichier dans {dirOf(x.path)}/ (ou sors-le de la Corbeille) : Cezane le retrouve tout seul.
+          {blocked ? "Son cache a disparu aussi : l'export n'a pas pu se faire sans lui." : "Le lecteur et les exports continuent depuis le cache."} Remets le fichier dans {dirOf(x.path)}/ (ou sors-le de la Corbeille) : Cezane le retrouve tout seul.
         </div>
       </div>
     </div>

@@ -1,4 +1,4 @@
-import type { ClaudeEvent, Montage, ServerEvent, ServerState, Version } from "@cezane/core";
+import type { ClaudeEvent, PreviewProps, ServerEvent, ServerState } from "@cezane/core";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { activeProject, get, post, scopedPath, subscribe } from "./api";
 import { useProjects, type View } from "./projects";
@@ -6,18 +6,12 @@ import { useProjects, type View } from "./projects";
 export type { View } from "./projects";
 export type Tool = "select" | "comment";
 export type Selection = { kind: "clip"; id: string } | { kind: "asset"; id: string } | undefined;
-/** A passage of a source to play: from `from` (seconds), up to `to` if given. `n` restarts it when clicked again. */
-export type SourcePreview = { assetId: string; from: number; to?: number; n: number };
 
 export type UI = {
   view: View;
-  versionId?: string; // displayed version (default: latest ready)
-  compare: boolean;
-  compareId?: string; // B side
   tool: Tool;
   panel: "comments" | "claude" | "props" | "text";
   commentId?: string;
-  preview?: SourcePreview; // a rush played in the stage instead of the version (from the Texte panel)
   selection: Selection;
   reveal?: string; // Médias: show this asset's file (its folder opens), then cleared
 };
@@ -29,7 +23,6 @@ type Ctx = {
   error?: string;
   ui: UI;
   setUi: (patch: Partial<UI> | ((u: UI) => Partial<UI>)) => void;
-  version?: Version; // displayed version
   onCanvasEvent: (fn: (e: Extract<ServerEvent, { type: "canvas" }>) => void) => () => void;
 };
 
@@ -42,7 +35,10 @@ export function useApp(): Ctx {
 }
 
 /** What belongs to the reel on screen: forgotten when the tab or the reel changes. */
-const perReel = { versionId: undefined, compare: false, compareId: undefined, commentId: undefined, selection: undefined, tool: "select", preview: undefined } as const;
+/** Events kept for the Claude tab (a whole editing session). */
+const LOG_MAX = 5000;
+
+const perReel = { commentId: undefined, selection: undefined, tool: "select" } as const;
 
 /**
  * The live state of the active tab's project (only that one streams its full state; the tabs and
@@ -59,8 +55,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [log, setLog] = useState<ClaudeEvent[]>([]);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<string>();
-  const [ui, setUiState] = useState<UI>({ view: tab?.view ?? "timeline", compare: false, tool: "select", panel: "comments", selection: undefined });
+  const [ui, setUiState] = useState<UI>({ view: tab?.view ?? "timeline", tool: "select", panel: "comments", selection: undefined });
   const canvasListeners = useRef(new Set<(e: Extract<ServerEvent, { type: "canvas" }>) => void>());
+  const reelRef = useRef<string | undefined>(undefined); // the reel shown: Claude's activity of another reel waits for its own tab
 
   // Another tab: its cached state at once, its view, nothing selected.
   const [shown, setShown] = useState({ pid, reel: state?.montage.id });
@@ -85,6 +82,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const accept = (s: ServerState) => {
       if (!alive || s.projectId !== pid) return;
       cache.current.set(pid, s);
+      reelRef.current = s.montage.id;
       setState(s);
       if (want && want !== s.montage.id && s.project.montages.some((m) => m.id === want)) {
         // The server has another reel selected (changed elsewhere): select the tab's one again, once.
@@ -109,7 +107,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       (e) => {
         if (!alive) return;
         if (e.type === "state") accept(e.state);
-        else if (e.type === "claude") setLog((l) => (l.some((x) => x.id === e.event.id) ? l : [...l.slice(-499), e.event]));
+        else if (e.type === "claude") {
+          if (e.event.montageId && reelRef.current && e.event.montageId !== reelRef.current) return;
+          setLog((l) => (l.some((x) => x.id === e.event.id) ? l : [...l.slice(-(LOG_MAX - 1)), e.event]));
+        }
         else if (e.type === "canvas") canvasListeners.current.forEach((fn) => fn(e));
       },
       (ok) => {
@@ -124,6 +125,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, [pid]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The Claude tab shows the selected reel's editing session: read again when the reel or the session changes.
+  const sessionKey = state ? `${state.montage.id}:${state.claude.conversation?.startedAt ?? ""}` : "";
+  useEffect(() => {
+    if (!pid || !sessionKey) return;
+    let alive = true;
+    get<ClaudeEvent[]>(scopedPath("/api/claude/log", pid))
+      .then((l) => alive && setLog((l ?? []).slice(-LOG_MAX)))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [pid, sessionKey]);
+
   // The tab remembers its view (its reel: in accept, from fresh states only).
   useEffect(() => {
     if (pid) patchTab(pid, { view: ui.view });
@@ -133,43 +147,42 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setUiState((u) => ({ ...u, ...(typeof patch === "function" ? patch(u) : patch) }));
   }, []);
 
-  const version = useMemo(() => {
-    const vs = state?.versions ?? [];
-    return vs.find((v) => v.id === ui.versionId) ?? [...vs].reverse().find((v) => v.status === "ready") ?? vs.at(-1);
-  }, [state?.versions, ui.versionId]);
-
   const onCanvasEvent = useCallback((fn: (e: Extract<ServerEvent, { type: "canvas" }>) => void) => {
     canvasListeners.current.add(fn);
     return () => void canvasListeners.current.delete(fn);
   }, []);
 
-  return <AppCtx.Provider value={{ state, log, connected, error, ui, setUi, version, onCanvasEvent }}>{children}</AppCtx.Provider>;
+  return <AppCtx.Provider value={{ state, log, connected, error, ui, setUi, onCanvasEvent }}>{children}</AppCtx.Provider>;
 }
 
-// ───────── frozen montage of a version (cached) ─────────
+// ───────── what the live player needs besides the montage (cached per key) ─────────
 
-const montageCache = new Map<string, Promise<Montage>>();
+const previewCache = new Map<string, Promise<PreviewProps>>();
 
-export function useVersionMontage(version: Version | undefined, fallback: Montage | undefined): Montage | undefined {
-  const [m, setM] = useState<Montage | undefined>();
+/**
+ * The player's assets (proxies, cutout pieces, voices) and LUTs: fetched again only when the
+ * server's `previewKey` changes (a proxy, a cutout or a voice became ready). The last props stay
+ * shown while the next ones load.
+ */
+export function usePreview(state: ServerState | null): PreviewProps | undefined {
+  const [p, setP] = useState<PreviewProps>();
   const project = activeProject();
+  const key = state ? `${project ?? ""}/${state.montage.id}/${state.previewKey}` : "";
   useEffect(() => {
-    if (!version) return setM(undefined);
-    // Version ids are per project: the key carries the project.
-    const key = `${project ?? ""}/${version.id}@${version.revision}`;
-    let p = montageCache.get(key);
-    if (!p) {
-      p = get<Montage>(scopedPath(`/api/versions/${version.id}/montage`, project));
-      montageCache.set(key, p);
-      p.catch(() => montageCache.delete(key));
+    if (!key) return;
+    let req = previewCache.get(key);
+    if (!req) {
+      req = get<PreviewProps>(scopedPath("/api/preview", project));
+      previewCache.set(key, req);
+      req.catch(() => previewCache.delete(key));
     }
     let alive = true;
-    p.then((x) => alive && setM(x)).catch(() => alive && setM(undefined));
+    req.then((x) => alive && setP(x)).catch(() => {});
     return () => {
       alive = false;
     };
-  }, [project, version?.id, version?.revision]);
-  return version ? (m ?? fallback) : fallback;
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return p;
 }
 
 // ───────── playhead: a tiny external store so the player can tick without re-rendering the app ─────────

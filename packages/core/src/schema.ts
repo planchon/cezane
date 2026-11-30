@@ -51,9 +51,17 @@ export const Provenance = z.discriminatedUnion("type", [
 ]);
 export type Provenance = z.infer<typeof Provenance>;
 
+/**
+ * A person cutout of part of a source: [start, end) in seconds of the source, a webm vp9 with alpha.
+ * The player and `look` use the proxy-sized pieces; an export makes full-resolution ones.
+ */
+export const CutoutPiece = z.object({ start: z.number(), end: z.number(), file: z.string(), res: z.enum(["proxy", "full"]) });
+export type CutoutPiece = z.infer<typeof CutoutPiece>;
+
 /** Files computed once per source, stored in the global cache dir of the asset hash. */
 export const Derived = z.object({
-  normalized: z.string().optional(), // H.264 CFR mp4 (video) or png (image)
+  proxy: z.string().optional(), // small H.264 CFR mp4 (960 px long side): what the player, look and the cutouts work on
+  normalized: z.string().optional(), // full-resolution H.264 CFR mp4 (video, made at the first export) or png (image)
   audio: z.string().optional(), // wav 48k
   cleanAudio: z.string().optional(), // denoised voice wav
   transcript: z.string().optional(), // transcript.json (Transcript)
@@ -61,12 +69,21 @@ export const Derived = z.object({
   thumbs: z.string().optional(), // sprite jpg: 10 thumbs in a row
   poster: z.string().optional(), // poster jpg
   waveform: z.string().optional(), // waveform.json (number[] peaks 0..1)
-  cutout: z.string().optional(), // webm vp9 with alpha (person cutout)
-  subject: z.string().optional(), // subject.json: per-frame silhouette box and face (SubjectTrack)
-  graded: z.record(z.string(), z.object({ file: z.string(), cutout: z.string().optional() })).optional(), // gradeFileKey → graded copies
+  voices: z.record(z.string(), z.string()).optional(), // voice preset → the whole rush through that voice chain (wav)
+  cutout: z.string().optional(), // before 2026-11-30: one cutout of the whole source (full resolution)
+  cutouts: z.array(CutoutPiece).optional(), // cutouts of the passages the montages use
+  subject: z.string().optional(), // subject.json: per-frame silhouette box and face (SubjectTrack), merged over the pieces
   events: z.string().optional(), // events.json of a screen recording: clicks, typing, scrolls (CaptureEvent[])
 });
 export type Derived = z.infer<typeof Derived>;
+
+/**
+ * A word the transcription misheard, corrected (in the project, not in the shared cache): the word
+ * that starts at `at` (source seconds) and said `was` now says `text`. Everything that reads the
+ * transcript (captions, the Texte tab, Claude's tools) gets the corrected word.
+ */
+export const WordFix = z.object({ at: z.number(), was: z.string(), text: z.string() });
+export type WordFix = z.infer<typeof WordFix>;
 
 export const Asset = z.object({
   id: z.string(),
@@ -84,6 +101,7 @@ export const Asset = z.object({
   status: z.enum(["ingesting", "ready", "error"]).default("ingesting"),
   error: z.string().optional(),
   missing: z.boolean().optional(), // its file was deleted from the Finder; renders still work from the cache
+  wordFixes: z.array(WordFix).optional(), // words of its transcript corrected in this project
   tags: z.array(z.string()).default([]),
   createdAt: z.string(),
 });
@@ -255,7 +273,7 @@ export const Montage = z.object({
 });
 export type Montage = z.infer<typeof Montage>;
 
-// ───────────────────────── Comments & versions ─────────────────────────
+// ───────────────────────── Comments & exports ─────────────────────────
 
 export const ContentAnchor = z.object({
   clipId: z.string(),
@@ -269,7 +287,8 @@ export const Anchor = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("montage"),
     montageId: z.string(),
-    versionId: z.string(), // version the user was watching
+    revision: z.number().int().optional(), // montage revision the user was watching
+    versionId: z.string().optional(), // before 2026-11-30: the version the user was watching
     frame: z.number().int(),
     frameEnd: z.number().int().optional(), // range comment
     pin: Point.optional(),
@@ -286,25 +305,22 @@ export const Anchor = z.discriminatedUnion("kind", [
 ]);
 export type Anchor = z.infer<typeof Anchor>;
 
-export const CommentStatus = z.enum(["draft", "sent", "in_progress", "fixed", "validated", "reopened"]);
+/**
+ * A comment goes one way: draft (to send) → sent (Claude has it) → done (it leaves the app; Claude
+ * keeps it in its context). Claude can send it back to draft with the reason in `note`.
+ */
+export const CommentStatus = z.enum(["draft", "sent", "done"]);
 export type CommentStatus = z.infer<typeof CommentStatus>;
-
-export const Message = z.object({
-  author: z.enum(["user", "claude"]),
-  text: z.string(),
-  at: z.string(),
-  versionId: z.string().optional(),
-});
-export type Message = z.infer<typeof Message>;
 
 export const Comment = z.object({
   id: z.string(),
   n: z.number().int(), // display number (#1, #2…)
   status: CommentStatus,
   anchor: Anchor,
-  thread: z.array(Message),
-  snapshot: z.string().optional(), // project-relative jpg of what the user saw
-  fixedIn: z.string().optional(), // version id
+  text: z.string(), // what the user asked
+  note: z.string().optional(), // Claude: what it did (done), or why it could not (back to draft)
+  snapshot: z.string().optional(), // project-relative jpg of the frame the user commented (rendered by the server)
+  doneAt: z.number().int().optional(), // montage revision when Claude handled it
   createdAt: z.string(),
 });
 export type Comment = z.infer<typeof Comment>;
@@ -322,35 +338,31 @@ export const RenderFailure = z.object({
   kind: z.enum(["missing", "interrupted", "technical"]),
   message: z.string(),
   assetIds: z.array(z.string()).optional(),
-  logTail: z.string().optional(), // last lines of .cezane/renders/<versionId>.log
+  logTail: z.string().optional(), // last lines of the export log (.cezane/exports/<montageId>.log)
   transient: z.boolean().optional(),
 });
 export type RenderFailure = z.infer<typeof RenderFailure>;
 
-export const Version = z.object({
-  id: z.string(), // "v1"
-  n: z.number().int(),
+/**
+ * The export of a reel: the montage rendered in full resolution into `Exports/<reel>.mp4`, written
+ * over the previous one. There are no versions: the montage is one living state.
+ */
+export const ExportRecord = z.object({
   montageId: z.string(),
-  revision: z.number().int(),
-  author: z.enum(["claude", "user"]),
-  summary: z.string(),
   status: z.enum(["rendering", "ready", "error"]),
   progress: z.number().default(0),
+  revision: z.number().int(), // montage revision exported
+  file: z.string().optional(), // project-relative mp4 in Exports/
+  poster: z.string().optional(), // .cezane/exports/<montageId>.jpg
   error: z.string().optional(), // short message (same as failure.message)
   failure: RenderFailure.optional(), // status "error": why, and what can fix it
-  file: z.string().optional(), // project-relative mp4 (.cezane/renders/vN.mp4)
-  exportFile: z.string().optional(), // the same render in Exports/ (`<reel-slug>-vN.mp4`, hard link)
-  poster: z.string().optional(),
-  montageFile: z.string(), // frozen montage json
   durationFrames: z.number().int(),
   fps: z.number().int(),
-  changed: z.array(FrameRange).default([]), // re-rendered passages vs the previous version
-  comments: z.array(z.string()).default([]), // comments handled in this version
   segmentKeys: z.array(z.string()).default([]),
   renderSeconds: z.number().optional(),
   createdAt: z.string(),
 });
-export type Version = z.infer<typeof Version>;
+export type ExportRecord = z.infer<typeof ExportRecord>;
 
 // ───────────────────────── Project ─────────────────────────
 
@@ -361,7 +373,8 @@ export const Project = z.object({
   createdAt: z.string(),
   settings: z
     .object({
-      claudeModel: z.string().default("sonnet"),
+      claudeModel: z.string().default("sonnet"), // the editing sessions
+      takesModel: z.string().optional(), // the repeated-takes pass (default: claudeModel)
       budgetEur: z.number().default(5),
       spentEur: z.number().default(0),
     })

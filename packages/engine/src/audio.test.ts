@@ -76,11 +76,11 @@ describe("buses", () => {
     expect(feeding(graph, "sfx")).toEqual(sfx);
     // The sidechain key is a split of [voice], which only comes from [vraw].
     expect(graph).toContain("[voice]asplit=2[vmix][vkey]");
-    expect(graph).toContain("[vkey]apad[vpad]"); // the music outlives the voice
+    expect(graph).toContain("[vkey]apad=whole_len=144000[vpad]"); // the music outlives the voice
     expect(graph).toContain("[mraw][vpad]sidechaincompress");
     expect(graph.split(";").filter((l) => l.includes("[voice]") && !l.startsWith("[voice]"))).toEqual([expect.stringMatching(/^\[vraw\]/)]);
     // SFX join after the ducking, before the end of the graph (loudnorm runs on [mix]).
-    expect(graph).toMatch(/\[vmix\]\[music\]\[sfx\]amix=inputs=3:normalize=0,apad,atrim=duration=3\.000,aresample=48000\[mix\]$/);
+    expect(graph).toMatch(/\[vmix\]\[music\]\[sfx\]amix=inputs=3:normalize=0,asetpts=N\/SR\/TB,apad=whole_len=144000,atrim=end_sample=144000,aresample=48000\[mix\]$/);
   });
 
   test("sfx skip the voice chain", () => {

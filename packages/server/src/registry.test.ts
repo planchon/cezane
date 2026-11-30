@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir } from "../test/helpers";
 import { ProjectRegistry } from "./registry";
@@ -74,5 +74,17 @@ describe("project registry", () => {
     rmSync(join(t.dir, "old-checkout"), { recursive: true });
     expect(new ProjectRegistry({ home, demoDirs: [demo] }).byPath(gone)).toBeUndefined();
     mkdirSync(home, { recursive: true });
+  });
+
+  test("one entry per folder: a path saved with another case is the same project (merged on load)", () => {
+    const h = join(t.dir, "Maison");
+    const dir = join(t.dir, "Casse", "Projet");
+    ProjectStore.init(dir, "Projet");
+    mkdirSync(h, { recursive: true });
+    const lower = join(t.dir, "casse", "projet");
+    writeFileSync(join(h, "projets.json"), JSON.stringify({ version: 1, hidden: [], projects: [{ id: "projet", path: dir, location: "external", addedAt: "1" }, { id: "projet-2", path: lower, location: "external", addedAt: "2" }] }));
+    const r = new ProjectRegistry({ home: h });
+    expect(r.list().filter((e) => e.id.startsWith("projet")).map((e) => e.id)).toEqual(["projet"]);
+    expect(r.add(lower).id).toBe("projet");
   });
 });

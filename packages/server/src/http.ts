@@ -16,7 +16,15 @@ function serveFile(path: string, req: Request): Response {
   const file = Bun.file(path);
   const size = file.size;
   const range = req.headers.get("range");
-  const headers: Record<string, string> = { "Accept-Ranges": "bytes", "Content-Type": file.type, "Cache-Control": "no-cache", "Access-Control-Allow-Origin": "*" };
+  // Renders read the media with fetch from Remotion's page (another origin, @remotion/media): they
+  // need the range headers exposed.
+  const headers: Record<string, string> = {
+    "Accept-Ranges": "bytes",
+    "Content-Type": file.type,
+    "Cache-Control": "no-cache",
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
+  };
   if (range) {
     const m = /bytes=(\d*)-(\d*)/.exec(range);
     if (m) {
@@ -37,6 +45,8 @@ function inside(root: string, rel: string): string | undefined {
 
 const UI_DIR = join(REPO_DIR, "packages/app/dist");
 const BRAND_DIR = join(REPO_DIR, "assets/brand");
+/** The composition's static files (fonts, painted plates): the app's live player loads them from /remotion-public/. */
+const REMOTION_PUBLIC = join(REPO_DIR, "packages/remotion/public");
 const WORKFLOWS_DIR = join(LIBRARY_DIR, "workflows");
 
 /** Server-sent events: `start` subscribes and returns the unsubscribe function. */
@@ -78,9 +88,9 @@ type GlobalRoute = [string, RegExp, (req: Request, m: RegExpExecArray) => Promis
  * (the folder given to `cezane serve`), as the unscoped /api/<route> the app and the CLI use.
  */
 const projectRoutes: ProjectRoute[] = [
-    ["GET", /^\/api\/state$/, (_r, _m, app) => json(app.state())],
+    ["GET", /^\/api\/state$/, (_r, _m, app) => (app.schedulePrepare(), json(app.state()))],
     ["GET", /^\/api\/events$/, (req, _m, app) => sse(req, (send) => (send({ type: "state", state: app.state() } satisfies ServerEvent), app.subscribe(send)))],
-    ["GET", /^\/api\/claude\/log$/, (_r, _m, app) => json(app.claude.events)],
+    ["GET", /^\/api\/claude\/log$/, (_r, _m, app) => json(app.claudeLog())],
     // Reels (montages) of the project: list, create, select, rename.
     ["GET", /^\/api\/reels$/, (_r, _m, app) => json(app.reels())],
     [
@@ -113,13 +123,24 @@ const projectRoutes: ProjectRoute[] = [
       "POST",
       /^\/api\/claude\/ask$/,
       async (req, _m, app) => {
-        const b = (await req.json()) as { text: string };
+        const b = (await req.json()) as { text: string; frame?: number; clipId?: string };
         if (!b.text?.trim()) return bad("text required");
-        app.ask(b.text);
+        app.ask(b.text, typeof b.frame === "number" ? { frame: Math.max(0, Math.round(b.frame)), clipId: b.clipId || undefined } : undefined);
         return json({ ok: true });
       },
     ],
     ["POST", /^\/api\/claude\/stop$/, (_r, _m, app) => (app.claude.stop(), json({ ok: true }))],
+    // The selected reel's conversation with Claude ends: the next send starts a new one.
+    ["POST", /^\/api\/claude\/new-conversation$/, (_r, _m, app) => (app.newConversation(), json({ ok: true }))],
+    [
+      "PUT",
+      /^\/api\/claude\/models$/,
+      async (req, _m, app) => {
+        const b = (await req.json().catch(() => ({}))) as { model?: string; takesModel?: string };
+        app.setModels(b);
+        return json({ ok: true });
+      },
+    ],
     [
       "POST",
       /^\/api\/claude\/permission\/([\w-]+)$/,
@@ -139,26 +160,15 @@ const projectRoutes: ProjectRoute[] = [
       },
     ],
     [
-      "POST",
-      /^\/api\/comments\/([\w-]+)\/reply$/,
+      // A comment not sent yet: its text changes (once sent, it belongs to Claude's session).
+      "PATCH",
+      /^\/api\/comments\/([\w-]+)$/,
       async (req, m, app) => {
         const c = app.comment(m[1]!);
-        const b = (await req.json()) as { text: string };
-        c.thread.push({ author: "user", text: b.text, at: new Date().toISOString() });
-        if (c.status === "fixed" || c.status === "validated") c.status = "reopened";
-        app.store.saveComments();
-        app.changed();
-        return json(c);
-      },
-    ],
-    [
-      "POST",
-      /^\/api\/comments\/([\w-]+)\/status$/,
-      async (req, m, app) => {
-        const c = app.comment(m[1]!);
-        const b = (await req.json()) as { status: "validated" | "reopened" | "draft" };
-        if (!["validated", "reopened", "draft"].includes(b.status)) return bad("status must be validated, reopened or draft");
-        c.status = b.status;
+        const b = (await req.json()) as { text?: string };
+        if (c.status !== "draft") return bad("only a comment not sent yet can change", 409);
+        if (!b.text?.trim()) return bad("text required");
+        c.text = b.text.trim();
         app.store.saveComments();
         app.changed();
         return json(c);
@@ -174,16 +184,11 @@ const projectRoutes: ProjectRoute[] = [
         return json({ ok: true });
       },
     ],
-    [
-      "POST",
-      /^\/api\/render$/,
-      async (req, _m, app) => {
-        const b = (await req.json().catch(() => ({}))) as { summary?: string };
-        return json(app.renderVersion("user", b.summary ?? "Rendu manuel"));
-      },
-    ],
-    ["GET", /^\/api\/versions\/(v\d+)\/montage$/, (_r, m, app) => json(app.store.versionMontage(m[1]!) ?? null)],
-    ["POST", /^\/api\/versions\/(v\d+)\/restore$/, (_r, m, app) => (app.store.restoreVersion(m[1]!) ? (app.changed(), json({ ok: true })) : bad("unknown version", 404))],
+    // The player's assets and LUTs (the montage comes with the state).
+    ["GET", /^\/api\/preview$/, (_r, _m, app) => json(app.previewProps())],
+    // Export the montage into Exports/<reel>.mp4, over the previous export. /api/render is the older name.
+    ["POST", /^\/api\/(export|render)$/, (_r, _m, app) => json(app.exportReel())],
+    ["POST", /^\/api\/undo-session$/, (_r, _m, app) => json(app.undoSession())],
     [
       "POST",
       /^\/api\/edit$/,
@@ -297,7 +302,7 @@ const projectRoutes: ProjectRoute[] = [
     "POST",
     /^\/api\/reveal$/,
     async (req, _m, app) => {
-      const b = (await req.json().catch(() => ({}))) as { path?: string; assetId?: string; versionId?: string };
+      const b = (await req.json().catch(() => ({}))) as { path?: string; assetId?: string; export?: string };
       return json({ ok: true, path: app.reveal(b) });
     },
   ],
@@ -314,19 +319,17 @@ const projectRoutes: ProjectRoute[] = [
       return json(job);
     },
   ],
-  ["POST", /^\/api\/versions\/(v\d+)\/export$/, (_r, m, app) => json(app.exportVersion(m[1]!))],
-  // A failed render: render it again, remove the clips of a missing file, repair with Claude, read its log.
-  ["POST", /^\/api\/versions\/(v\d+)\/retry$/, (_r, m, app) => json(app.retryVersion(m[1]!))],
+  // A failed export: remove the clips of a missing file, repair with Claude, read its log (export again: POST /api/export).
   [
     "POST",
-    /^\/api\/versions\/(v\d+)\/remove-clips$/,
-    async (req, m, app) => {
+    /^\/api\/export\/remove-clips$/,
+    async (req, _m, app) => {
       const b = (await req.json().catch(() => ({}))) as { assetIds?: string[] };
-      return json(app.removeClipsOf(m[1]!, b.assetIds));
+      return json(app.removeClipsOf(undefined, b.assetIds));
     },
   ],
-  ["POST", /^\/api\/versions\/(v\d+)\/repair$/, (_r, m, app) => (app.repairWithClaude(m[1]!), json({ ok: true }))],
-  ["GET", /^\/api\/versions\/(v\d+)\/log$/, (_r, m, app) => new Response(app.versionLog(m[1]!), { headers: { "Content-Type": "text/plain; charset=utf-8" } })],
+  ["POST", /^\/api\/export\/repair$/, (_r, _m, app) => (app.repairWithClaude(), json({ ok: true }))],
+  ["GET", /^\/api\/export\/log$/, (_r, _m, app) => new Response(app.exportLog(), { headers: { "Content-Type": "text/plain; charset=utf-8" } })],
   ["POST", /^\/api\/mcp$/, (req, _m, app) => mcpHandler(app)(req)],
   ["GET", /^\/api\/mcp$/, (req, _m, app) => mcpHandler(app)(req)],
   ["DELETE", /^\/api\/mcp$/, (req, _m, app) => mcpHandler(app)(req)],
@@ -397,6 +400,9 @@ export function startHttp(hub: Hub, port: number) {
     async fetch(req) {
       const url = new URL(req.url);
       const path = url.pathname;
+      // Preflight of a cross-origin read of the media (Remotion's render page asks with Range).
+      if (req.method === "OPTIONS" && path.startsWith("/files/"))
+        return new Response(null, { status: 204, headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, HEAD", "Access-Control-Allow-Headers": "Range", "Access-Control-Max-Age": "86400" } });
       try {
         // /api/p/:projectId/<route>: the same routes, for any project.
         const scoped = /^\/api\/p\/([\w.-]+)(\/.*)?$/.exec(path);
@@ -423,6 +429,10 @@ export function startHttp(hub: Hub, port: number) {
         }
         if (path.startsWith("/brand/")) {
           const p = inside(BRAND_DIR, path.slice("/brand/".length));
+          return p ? serveFile(p, req) : bad("forbidden", 403);
+        }
+        if (path.startsWith("/remotion-public/")) {
+          const p = inside(REMOTION_PUBLIC, decodeURIComponent(path.slice("/remotion-public/".length)));
           return p ? serveFile(p, req) : bad("forbidden", 403);
         }
         // The UI (single page app).

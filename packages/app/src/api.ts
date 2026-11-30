@@ -1,4 +1,4 @@
-import type { Asset, ProjectsEvent, ServerEvent } from "@cezane/core";
+import { type Asset, type ProjectsEvent, type ServerEvent, previewFile } from "@cezane/core";
 import { mockFetch, mockSubscribe, mockSubscribeProjects } from "./mock";
 
 export const isMock = new URLSearchParams(location.search).has("mock");
@@ -120,5 +120,6 @@ export function assetThumb(a: Asset): string | undefined {
 
 /** Playable/displayable media URL for an asset. */
 export function assetMedia(a: Asset): string {
-  return a.derived.normalized ? cacheUrl(a.hash, a.derived.normalized) : fileUrl(a.file);
+  const f = previewFile(a); // the proxy: quick to read, it plays everywhere
+  return f ? cacheUrl(a.hash, f) : fileUrl(a.file);
 }

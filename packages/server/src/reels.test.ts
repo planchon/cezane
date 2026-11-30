@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Comment, ProjectSummary, ReelSummary, ServerState, Version } from "@cezane/core";
-import { tempDir } from "../test/helpers";
+import type { Comment, ExportRecord, ProjectSummary, ReelSummary, ServerState } from "@cezane/core";
+import { tempDir, StillWorker } from "../test/helpers";
 import { Cezane } from "./app";
 import { startHttp } from "./http";
 import { Hub } from "./hub";
@@ -33,7 +33,7 @@ async function mcp(path: string, name: string, args: Record<string, unknown> = {
 
 beforeAll(() => {
   Cezane.revealCommand = ["true"];
-  hub = new Hub({ port, home: join(t.dir, "Cezane"), demos: false, watch: false });
+  hub = new Hub({ port, home: join(t.dir, "Cezane"), demos: false, watch: false, worker: new StillWorker() });
   hub.setDefault(join(t.dir, "Défaut"), { name: "Projet par défaut" });
   server = startHttp(hub, port);
 });
@@ -53,7 +53,7 @@ describe("reels", () => {
     const s = await get<ServerState>(`/api/p/${p.id}/state`);
     first = s.montage.id;
     expect(s.reels).toHaveLength(1);
-    expect(s.reels![0]).toMatchObject({ id: first, active: true, status: "draft", comments: { open: 0, toReview: 0 } });
+    expect(s.reels![0]).toMatchObject({ id: first, active: true, status: "draft", comments: { open: 0 } });
     const r = await call<{ revision: number }>("POST", `/api/p/${p.id}/edit`, { ops: [title("A1")] });
     expect(r.data.revision).toBe(1);
     expect(existsSync(join(p.path, ".cezane/history/1.json"))).toBe(true);
@@ -65,7 +65,7 @@ describe("reels", () => {
     const r = await call<ReelSummary>("POST", `/api/p/${p.id}/reels`, { name: "Onboarding" });
     expect(r.status).toBe(200);
     second = r.data;
-    expect(second).toMatchObject({ name: "Onboarding", active: true, status: "draft", versions: 0 });
+    expect(second).toMatchObject({ name: "Onboarding", active: true, status: "draft" });
     expect((await call("POST", `/api/p/${p.id}/reels`, { name: "  " })).status).toBe(400);
 
     let s = await get<ServerState>(`/api/p/${p.id}/state`);
@@ -130,22 +130,18 @@ describe("reels", () => {
     const c = (await call<Comment>("POST", `/api/p/${p.id}/comments`, { anchor: anchor(second.id), text: "B · un" })).data;
     expect(c.n).toBe(1);
     let s = await get<ServerState>(`/api/p/${p.id}/state`);
-    expect(s.comments.map((x) => x.thread[0]!.text)).toEqual(["B · un"]);
-    expect(s.reels!.find((x) => x.id === first)!.comments).toEqual({ open: 2, toReview: 0 });
+    expect(s.comments.map((x) => x.text)).toEqual(["B · un"]);
+    expect(s.reels!.find((x) => x.id === first)!.comments).toEqual({ open: 2 });
 
-    // Versions: ids unique in the project, numbers per reel (two versions of the first reel exist).
+    // Exports: one per reel, shown with that reel only.
     const store = hub.get(p.id).store;
-    const v = (id: string, n: number, montageId: string): Version =>
-      ({ id, n, montageId, revision: 1, author: "claude", summary: "", status: "ready", progress: 1, montageFile: "x", durationFrames: 30, fps: 30, changed: [], comments: [], segmentKeys: [], createdAt: new Date().toISOString() }) as Version;
-    store.versions.push(v("v1", 1, first), v("v2", 2, first));
-    expect(store.nextVersion(second.id)).toEqual({ id: "v3", n: 1 });
-    expect(store.nextVersion(first)).toEqual({ id: "v3", n: 3 });
-    store.versions.push(v("v3", 1, second.id));
-    expect(store.nextVersion(first)).toEqual({ id: "v4", n: 3 });
+    const e = (montageId: string): ExportRecord => ({ montageId, status: "ready", progress: 1, revision: 1, durationFrames: 30, fps: 30, segmentKeys: [], createdAt: new Date().toISOString() });
+    store.exports[first] = e(first);
     s = await get<ServerState>(`/api/p/${p.id}/state`);
-    expect(s.versions.map((x) => x.id)).toEqual(["v3"]);
-    expect(s.reels!.find((x) => x.id === first)!.versions).toBe(2);
-    store.versions.splice(0);
+    expect(s.export).toBeUndefined();
+    expect(s.reels!.find((x) => x.id === first)!.lastExport).toMatchObject({ status: "ready" });
+    expect(s.reels!.find((x) => x.id === second.id)!.lastExport).toBeUndefined();
+    delete store.exports[first];
   });
 
   test("MCP acts on the selected reel, or on the reel given in ?reel= (Claude sessions)", async () => {

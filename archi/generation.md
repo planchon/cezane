@@ -45,7 +45,7 @@ Le parcours type, que je mène dans le canvas avec l'aide de Claude quand je le 
 
 ```
 Idée → Script → Bible (personnages, lieux, style) → Plans → Images clés → Vidéos
-     → Voix, lip sync, musique, bruitages → Montage → Versions et commentaires
+     → Voix, lip sync, musique, bruitages → Montage → Commentaires
 ```
 
 - Le script est un texte généré dans le canvas, qui sert d'entrée aux cartes suivantes.

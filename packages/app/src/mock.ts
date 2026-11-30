@@ -15,7 +15,7 @@ import type {
   SchedulerState,
   ServerEvent,
   ServerState,
-  Version,
+  ExportRecord,
   Workflow,
 } from "@cezane/core";
 import { DEFAULT_PERMISSIONS, isCustomPermissions, LEVEL_PRESETS, type PermissionsPatch, type PermissionsView, SAFE_COMMANDS } from "@cezane/core";
@@ -100,26 +100,18 @@ const v1Montage: Montage = structuredClone(montage);
 v1Montage.tracks[0]!.clips[1] = { ...(v1Montage.tracks[0]!.clips[1] as any), zoom: undefined, start: 240, duration: 210 };
 v1Montage.tracks[0]!.clips[2] = { ...(v1Montage.tracks[0]!.clips[2] as any), start: 450 };
 
-const version = (n: number, rev: number, extra: Partial<Version>): Version => ({
-  id: `v${n}`, n, montageId: "m_demo", revision: rev, author: "claude", summary: "", status: "ready", progress: 1,
-  file: `mock/v${n}.mp4`, poster: `mock/poster-rush1.jpg`, montageFile: `.cezane/versions/v${n}.json`, durationFrames: 600, fps: 30,
-  changed: [], comments: [], segmentKeys: [], createdAt: ago(60 - n * 20), ...extra,
+const exportRec = (rev: number, extra: Partial<ExportRecord> = {}): ExportRecord => ({
+  montageId: "m_demo", status: "ready", progress: 1, revision: rev, file: `mock/v2.mp4`, poster: `mock/poster-rush1.jpg`,
+  durationFrames: 600, fps: 30, segmentKeys: [], renderSeconds: 41, createdAt: ago(20), ...extra,
 });
 
-const versions: Version[] = [
-  version(1, 6, { author: "user", summary: "Premier montage : coupe des silences, sous-titres, titre." , durationFrames: 630 }),
-  version(2, 12, { summary: "Zoom punch-in sur l'astuce 2, plan 3 avancé de 1 s, sous-titres corrigés.", changed: [{ start: 240, end: 420 }, { start: 420, end: 510 }], comments: ["k_2"], renderSeconds: 41 }),
-];
-
-const msg = (author: "user" | "claude", text: string, minutes: number, versionId?: string) => ({ author, text, at: ago(minutes), versionId });
+// Handled comments leave the app: the mock shows the ones to send and the ones Claude has.
 const comments: Comment[] = [
-  { id: "k_1", n: 1, status: "validated", anchor: { kind: "montage", montageId: "m_demo", versionId: "v1", frame: 12, content: { clipId: "c_1", assetId: "a_rush1", srcTime: 2.5 } }, thread: [msg("user", "Le titre arrive trop tard.", 50), msg("claude", "Titre avancé à la frame 0.", 40, "v2")], fixedIn: "v2", createdAt: ago(50) },
-  { id: "k_2", n: 2, status: "fixed", anchor: { kind: "montage", montageId: "m_demo", versionId: "v1", frame: 260, region: { x: 0.2, y: 0.25, w: 0.6, h: 0.3 }, content: { clipId: "c_2", assetId: "a_rush1", srcTime: 12.1 } }, thread: [msg("user", "Zoom sur mon visage ici, c'est le moment clé.", 48), msg("claude", "Ajouté un punch-in 1 → 1,2 centré sur le visage (c_2).", 39, "v2")], fixedIn: "v2", snapshot: "mock/poster-rush1.jpg", createdAt: ago(48) },
-  { id: "k_3", n: 3, status: "in_progress", anchor: { kind: "montage", montageId: "m_demo", versionId: "v2", frame: 330, pin: { x: 0.5, y: 0.62 }, content: { clipId: "c_4", assetId: "a_cap1", srcTime: 1 } }, thread: [msg("user", "La capture est trop petite, mets-la dans un cadre navigateur.", 12)], createdAt: ago(12) },
-  { id: "k_4", n: 4, status: "sent", anchor: { kind: "montage", montageId: "m_demo", versionId: "v2", frame: 450, frameEnd: 540, content: { clipId: "c_3", assetId: "a_rush2", srcTime: 31 } }, thread: [msg("user", "Ce passage est trop lent, coupe les hésitations.", 11)], createdAt: ago(11) },
-  { id: "k_5", n: 5, status: "draft", anchor: { kind: "montage", montageId: "m_demo", versionId: "v2", frame: 96, pin: { x: 0.3, y: 0.83 } }, thread: [msg("user", "Le lower third cache les sous-titres.", 3)], createdAt: ago(3) },
-  { id: "k_6", n: 6, status: "draft", anchor: { kind: "montage", montageId: "m_demo", versionId: "v2", frame: 560, frameEnd: 600 }, thread: [msg("user", "Finir sur un fondu au noir avec la musique.", 2)], createdAt: ago(2) },
-  { id: "k_7", n: 7, status: "reopened", anchor: { kind: "montage", montageId: "m_demo", versionId: "v2", frame: 30, region: { x: 0.1, y: 0.1, w: 0.8, h: 0.15 } }, thread: [msg("user", "Titre plus gros.", 45), msg("claude", "Taille passée de 96 à 120 px.", 38, "v2"), msg("user", "Toujours trop petit, et en jaune ocre.", 5)], fixedIn: "v2", createdAt: ago(45) },
+  { id: "k_3", n: 3, status: "sent", anchor: { kind: "montage", montageId: "m_demo", revision: 2, frame: 330, pin: { x: 0.5, y: 0.62 }, content: { clipId: "c_4", assetId: "a_cap1", srcTime: 1 } }, text: "La capture est trop petite, mets-la dans un cadre navigateur.", createdAt: ago(12) },
+  { id: "k_4", n: 4, status: "sent", anchor: { kind: "montage", montageId: "m_demo", revision: 2, frame: 450, frameEnd: 540, content: { clipId: "c_3", assetId: "a_rush2", srcTime: 31 } }, text: "Ce passage est trop lent, coupe les hésitations.", createdAt: ago(11) },
+  { id: "k_5", n: 5, status: "draft", anchor: { kind: "montage", montageId: "m_demo", revision: 2, frame: 96, pin: { x: 0.3, y: 0.83 } }, text: "Le lower third cache les sous-titres.", createdAt: ago(3) },
+  { id: "k_6", n: 6, status: "draft", anchor: { kind: "montage", montageId: "m_demo", revision: 2, frame: 560, frameEnd: 600 }, text: "Finir sur un fondu au noir avec la musique.", createdAt: ago(2) },
+  { id: "k_7", n: 7, status: "draft", anchor: { kind: "montage", montageId: "m_demo", revision: 2, frame: 30, region: { x: 0.1, y: 0.1, w: 0.8, h: 0.15 } }, text: "Titre plus gros, et en jaune ocre.", note: "Il faut une génération payante pour la texture demandée : refusée.", createdAt: ago(5) },
 ];
 
 const jobs: Job[] = [
@@ -134,9 +126,12 @@ let state: ServerState = {
   montage,
   revision: 14,
   comments,
-  versions,
+  export: exportRec(12),
+  session: { montageId: "m_demo", fromRevision: 12, toRevision: 14, changed: [{ start: 240, end: 420 }], comments: ["k_2"], task: "Traite 2 commentaires", at: ago(5) },
+  previewKey: "mock",
+  preparing: [],
   jobs,
-  claude: { running: true, task: "Traite 2 commentaires", startedAt: ago(1), model: "sonnet" },
+  claude: { running: true, task: "Traite 2 commentaires", startedAt: ago(1), model: "sonnet", takesModel: "sonnet" },
 };
 
 const ev = (e: Omit<ClaudeEvent, "id" | "at">, min: number): ClaudeEvent => ({ id: id("e"), at: ago(min), ...e });
@@ -179,52 +174,52 @@ const reelOf = (base: Montage, rid: string, name: string, keep = true): Montage 
   name,
   tracks: keep ? structuredClone(base.tracks) : base.tracks.map((t) => ({ ...structuredClone(t), clips: t.role === "main" ? structuredClone(t.clips.slice(0, 2)) : [] })),
 });
-const versionOf = (pid: string, mid: string, n: number, extra: Partial<Version> = {}): Version => ({ ...version(n, 3, extra), id: `v${n}`, montageId: mid, file: `mock/v2.mp4`, createdAt: ago(60 * 24 * (3 - n)) });
-const projectState = (pid: string, name: string, reels: Montage[], versions: Version[], comments: Comment[] = []): ServerState => ({
+const exportOf = (mid: string, extra: Partial<ExportRecord> = {}): ExportRecord => ({ ...exportRec(3, extra), montageId: mid, createdAt: ago(60 * 24) });
+const projectState = (pid: string, name: string, reels: Montage[], exp: ExportRecord | undefined, comments: Comment[] = []): ServerState => ({
   projectId: pid,
   dir: `/Users/moi/Cezane/Projets/${name}`,
   project: { name, createdAt: ago(60 * 24 * 7), settings: { claudeModel: "sonnet", budgetEur: 5, spentEur: 0 }, assets, montages: reels.map((m) => ({ id: m.id, name: m.name })), canvases: [] },
   montage: reels[0]!,
   revision: 3,
   comments,
-  versions,
+  export: exp,
+  previewKey: "mock",
+  preparing: [],
   jobs: [],
-  claude: { running: false, model: "sonnet" },
+  claude: { running: false, model: "sonnet", takesModel: "sonnet" },
 });
 
 state.project.name = "Démo Cezane";
 const daxReels = [reelOf(montage, "m_dax1", "Un coach codé en 72 h"), reelOf(montage, "m_dax2", "L'onboarding refait", false)];
 const daxComments: Comment[] = [
-  { ...structuredClone(comments[1]!), id: "k_d1", n: 1, anchor: { kind: "montage", montageId: "m_dax1", versionId: "v2", frame: 260 } },
-  { ...structuredClone(comments[6]!), id: "k_d2", n: 2, status: "fixed", anchor: { kind: "montage", montageId: "m_dax1", versionId: "v2", frame: 30 } },
+  { ...structuredClone(comments[2]!), id: "k_d1", n: 1, anchor: { kind: "montage", montageId: "m_dax1", revision: 2, frame: 260 } },
+  { ...structuredClone(comments[4]!), id: "k_d2", n: 2, anchor: { kind: "montage", montageId: "m_dax1", revision: 2, frame: 30 } },
 ];
 const rewindReels = [reelOf(montage, "m_rw1", "Rewind retrouve tout")];
 const projects = new Map<string, MockProject>([
   ["demo", { state, log: claudeLog, reels: [montage], location: "demo" }],
-  ["dax", { state: projectState("dax", "Dax", daxReels, [versionOf("dax", "m_dax1", 1), versionOf("dax", "m_dax1", 2)], daxComments), log: [], reels: daxReels, location: "projets" }],
-  ["rewind", { state: projectState("rewind", "Rewind", rewindReels, [versionOf("rewind", "m_rw1", 1, { author: "user" })]), log: [], reels: rewindReels, location: "projets" }],
+  ["dax", { state: projectState("dax", "Dax", daxReels, exportOf("m_dax1"), daxComments), log: [], reels: daxReels, location: "projets" }],
+  ["rewind", { state: projectState("rewind", "Rewind", rewindReels, exportOf("m_rw1")), log: [], reels: rewindReels, location: "projets" }],
 ]);
 const DEFAULT = "demo";
 
-const OPEN = new Set(["draft", "sent", "in_progress", "reopened"]);
+const OPEN = new Set(["draft", "sent"]);
 function reelsOf(p: MockProject): ReelSummary[] {
   const st = p.state;
   return p.reels.map((m) => {
-    const vs = st.versions.filter((v) => v.montageId === m.id);
-    const last = vs.at(-1);
+    const last = st.export?.montageId === m.id ? st.export : undefined;
     const cs = st.comments.filter((c) => c.anchor.kind === "montage" && c.anchor.montageId === m.id);
     const posters = m.tracks.flatMap((t) => t.clips).flatMap((c) => (c.type === "media" ? [((a) => a?.derived.poster ?? (a?.kind === "image" ? a.derived.normalized : undefined))(assets.find((a) => a.id === c.assetId))] : [])).filter((x): x is string => Boolean(x));
     return {
       id: m.id,
       name: m.name,
       status: last?.status ?? "draft",
-      versions: vs.length,
-      lastVersion: last && { id: last.id, n: last.n, status: last.status, createdAt: last.createdAt, durationSeconds: last.durationFrames / last.fps, author: last.author },
+      lastExport: last && { status: last.status, createdAt: last.createdAt, durationSeconds: last.durationFrames / last.fps, upToDate: last.revision === st.revision },
       thumbUrl: last ? "/mock-media/poster-rush1.jpg" : undefined,
       active: m.id === st.montage.id,
       claude: st.claude.running && (st.claude.montageId ?? st.montage.id) === m.id ? true : undefined,
       frames: [...new Set(posters)].slice(0, 3).map((f) => `/mock-media/${f}`),
-      comments: { open: cs.filter((c) => OPEN.has(c.status)).length, toReview: cs.filter((c) => c.status === "fixed").length },
+      comments: { open: cs.filter((c) => OPEN.has(c.status)).length },
       rushes: { aroll: new Set(m.tracks[0]!.clips.map((c) => (c.type === "media" ? c.assetId : ""))).size, broll: new Set(m.tracks[1]?.clips.map((c) => (c.type === "media" ? c.assetId : ""))).size },
     };
   });
@@ -239,7 +234,7 @@ function summary(pid: string, p: MockProject): ProjectSummary {
     loaded: true,
     isDefault: pid === DEFAULT,
     createdAt: p.state.project.createdAt,
-    modifiedAt: p.state.versions.at(-1)?.createdAt ?? p.state.project.createdAt,
+    modifiedAt: p.state.export?.createdAt ?? p.state.project.createdAt,
     reels: reelsOf(p),
     assets: p.state.project.assets.length,
     claudeRunning: p.state.claude.running,
@@ -322,14 +317,14 @@ function globalRoute(method: string, path: string, body: any): unknown {
   if (method === "GET" && path === "/api/projects") return summaries();
   if (method === "GET" && path === "/api/jobs") {
     const jobs = [...projects.values()].flatMap((p) => p.state.jobs);
-    return { limits: { render: 2, capture: 1, ingest: 2, generate: 3, cutout: 1 }, perProject: { render: 1 }, jobs } satisfies SchedulerState;
+    return { limits: { render: 2, capture: 1, ingest: 2, generate: 3, cutout: 2, prepare: 2 }, perProject: { render: 1 }, jobs } satisfies SchedulerState;
   }
   if (method === "POST" && (path === "/api/projects" || path === "/api/projects/open")) {
     const name = path.endsWith("/open") ? String(body.path ?? "").split("/").filter(Boolean).at(-1) ?? "Dossier" : String(body.name ?? "").trim();
     if (!name) throw new Error("name required");
     const pid = name.toLowerCase().normalize("NFD").replace(/[^\w]+/g, "-").replace(/^-|-$/g, "") || "projet";
     const reels = [{ ...structuredClone(montage), id: id("m"), name: "Montage", tracks: montage.tracks.map((t) => ({ ...structuredClone(t), clips: [] })) }];
-    const st = projectState(pid, name, reels, []);
+    const st = projectState(pid, name, reels, undefined);
     st.project.assets = [];
     if (path.endsWith("/open")) st.dir = body.path;
     projects.set(pid, { state: st, log: [], reels, location: path.endsWith("/open") ? "external" : "projets" });
@@ -385,7 +380,7 @@ export async function mockFetch(method: string, rawPath: string, body: any): Pro
     return reelsOf(proj).find((x) => x.id === reel.id);
   }
   if (method === "GET" && path === "/api/claude/log") return claudeLog;
-  if (method === "GET" && (r = m(/^\/api\/versions\/(\w+)\/montage$/))) return r[1] === "v1" ? v1Montage : montage;
+  if (method === "GET" && path === "/api/preview") return { assets: {}, luts: {} };
   if (method === "GET" && path === "/api/models") return models;
   if (method === "GET" && path === "/api/graphics") return graphics;
   if (method === "GET" && path === "/api/canvases") return canvases.map(({ id, name }) => ({ id, name }));
@@ -407,23 +402,14 @@ export async function mockFetch(method: string, rawPath: string, body: any): Pro
     return w;
   }
   if (method === "POST" && path === "/api/comments") {
-    const c: Comment = { id: id("k"), n: state.comments.length + 1, status: "draft", anchor: body.anchor, thread: [{ author: "user", text: body.text, at: now() }], createdAt: now() };
+    const c: Comment = { id: id("k"), n: state.comments.length + 1, status: "draft", anchor: body.anchor, text: body.text, createdAt: now() };
     state.comments.push(c);
     emitState();
     return c;
   }
-  if (method === "POST" && (r = m(/^\/api\/comments\/(\w+)\/reply$/))) {
+  if (method === "PATCH" && (r = m(/^\/api\/comments\/(\w+)$/))) {
     const c = state.comments.find((c) => c.id === r![1]);
-    if (c) {
-      c.thread.push({ author: "user", text: body.text, at: now() });
-      if (c.status === "fixed") c.status = "reopened";
-    }
-    emitState();
-    return c;
-  }
-  if (method === "POST" && (r = m(/^\/api\/comments\/(\w+)\/status$/))) {
-    const c = state.comments.find((c) => c.id === r![1]);
-    if (c) c.status = body.status;
+    if (c && c.status === "draft") c.text = body.text;
     emitState();
     return c;
   }
@@ -432,10 +418,16 @@ export async function mockFetch(method: string, rawPath: string, body: any): Pro
     emitState();
     return { ok: true };
   }
+  if (method === "PUT" && path === "/api/claude/models") {
+    if (body.model) state.claude.model = body.model;
+    if (body.takesModel) state.claude.takesModel = body.takesModel;
+    emitState();
+    return { ok: true };
+  }
   if (method === "POST" && path === "/api/claude/send") {
     const ids: string[] = body.commentIds ?? state.comments.filter((c) => c.status === "draft").map((c) => c.id);
     for (const c of state.comments) if (ids.includes(c.id)) c.status = "sent";
-    state.claude = { running: true, task: `Traite ${ids.length} commentaire(s)`, startedAt: now(), model: "sonnet" };
+    state.claude = { running: true, task: `Traite ${ids.length} commentaire(s)`, startedAt: now(), model: "sonnet", takesModel: "sonnet" };
     emitState();
     pushClaude({ kind: "start", text: state.claude.task });
     const [log, pid] = [claudeLog, state.projectId];
@@ -444,7 +436,7 @@ export async function mockFetch(method: string, rawPath: string, body: any): Pro
     return { ok: true };
   }
   if (method === "POST" && path === "/api/claude/ask") {
-    state.claude = { running: true, task: body.text, startedAt: now(), model: "sonnet" };
+    state.claude = { running: true, task: body.text, startedAt: now(), model: "sonnet", takesModel: "sonnet" };
     emitState();
     pushClaude({ kind: "start", text: body.text });
     const [log, pid] = [claudeLog, state.projectId];
@@ -452,7 +444,7 @@ export async function mockFetch(method: string, rawPath: string, body: any): Pro
     return { ok: true };
   }
   if (method === "POST" && path === "/api/claude/stop") {
-    state.claude = { running: false, model: "sonnet" };
+    state.claude = { running: false, model: "sonnet", takesModel: "sonnet" };
     pushClaude({ kind: "end", text: "Arrêté", costUsd: 0.12 });
     emitState();
     return { ok: true };
@@ -464,14 +456,13 @@ export async function mockFetch(method: string, rawPath: string, body: any): Pro
     pushClaude({ kind: "permission_done", permissionId: r[1], ok: body.allow, text: rules.length ? `Toujours autorisé : ${rules.join(", ")}` : undefined });
     return { ok: true };
   }
-  if (method === "POST" && path === "/api/render") {
-    const n = state.versions.length + 1;
-    const v = { ...version(n, state.revision, { status: "rendering", progress: 0, summary: body.summary ?? "Rendu manuel", author: "user" }), montageId: state.montage.id };
-    state.versions.push(v);
-    runJob({ id: id("j"), montageId: state.montage.id, kind: "render", label: `Rendu V${n}`, status: "queued", progress: 0, createdAt: now() }, () => {
-      Object.assign(v, { status: "ready", progress: 1, file: "mock/v2.mp4", changed: [{ start: 450, end: 540 }] });
+  if (method === "POST" && (path === "/api/export" || path === "/api/render")) {
+    const e = { ...exportRec(state.revision, { status: "rendering", progress: 0 }), montageId: state.montage.id, createdAt: now() };
+    state.export = e;
+    runJob({ id: id("j"), montageId: state.montage.id, kind: "render", label: "Export", status: "queued", progress: 0, createdAt: now() }, () => {
+      Object.assign(e, { status: "ready", progress: 1, file: "mock/v2.mp4" });
     });
-    return { ok: true };
+    return e;
   }
   if (method === "POST" && path === "/api/generate") {
     const req = body as GenerateRequest;

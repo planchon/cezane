@@ -7,10 +7,10 @@ import {
   spansOf,
   takeGroups,
   takesToSearch,
-  type Take,
   type TakeGroup,
   type TextAction,
   type TextDoc,
+  type TextWord,
   textDoc,
   type Transcript,
   wordsText,
@@ -18,8 +18,8 @@ import {
 import { Check, Loader2, Play, RefreshCw, RotateCcw, Scissors } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { activeProject, get, post } from "../api";
-import { sourceClock } from "../montage/SourcePreview";
-import { useApp } from "../store";
+import { type SourceClip, SourceModal, sourceClock } from "./SourceModal";
+import { playhead, useApp } from "../store";
 import { attempt } from "../ui/toast";
 
 // ───────────────────────── sources ─────────────────────────
@@ -94,8 +94,6 @@ export function TextPanel() {
   const searching = Boolean(state?.claude.running && state.claude.takes && state.claude.montageId === montage?.id);
   const claudeHere = Boolean(state?.claude.running && state.claude.montageId === montage?.id && !state.claude.takes);
   const locked = busy || claudeHere;
-  const last = state?.versions.at(-1);
-  const stale = state && montage && (!last || last.revision < state.revision);
 
   const selIdx = sel ? Array.from({ length: sel[1] - sel[0] }, (_, k) => sel[0] + k) : [];
   const selKept = doc ? selIdx.filter((i) => isKept(doc.words[i]!)).length : 0;
@@ -112,11 +110,33 @@ export function TextPanel() {
     setBusy(false);
     clear();
   };
-  const play = (from: number, to?: number) => {
-    const w = doc?.words[from];
-    if (!w) return;
-    const end = to !== undefined ? doc!.words.slice(from, to).filter((x) => x.assetId === w.assetId).at(-1)?.end : undefined;
-    setUi({ preview: { assetId: w.assetId, from: Math.max(0, w.start - 0.15), to: end !== undefined ? end + 0.25 : undefined, n: Date.now() } });
+  // The stage only shows the montage: a kept word moves the timeline's playhead to it; a passage
+  // that is not in the montage (cut text, the takes of a repeated line) is heard in a modal.
+  const [modal, setModal] = useState<{ kind: "takes"; g: TakeGroup; focus: number } | { kind: "passage"; from: number; to: number }>();
+  const clipOf = (from: number, to: number): Omit<SourceClip, "label" | "status" | "action"> => {
+    const w = doc!.words[from]!;
+    const end = doc!.words.slice(from, to).filter((x) => x.assetId === w.assetId).at(-1)!.end;
+    return { assetId: w.assetId, from: Math.max(0, w.start - 0.15), to: end + 0.25, text: wordsText(doc!, from, to, 200) };
+  };
+  /** Words [from, to): in the montage, the playhead goes there (and plays with `andPlay`); else the modal. */
+  const play = (from: number, to = from + 1, andPlay = false) => {
+    const ws = doc?.words.slice(from, to) ?? [];
+    if (!ws.length) return;
+    if (ws.every(isKept)) {
+      playhead.seek(ws[0]!.frame!);
+      if (andPlay && !playhead.isPlaying()) playhead.toggle();
+      return;
+    }
+    // A cut word: the whole cut passage around it.
+    let a = from;
+    let b = to;
+    if (to === from + 1) {
+      const w = ws[0]!;
+      const same = (x?: TextWord) => x && !isKept(x) && x.assetId === w.assetId && x.at === w.at;
+      while (same(doc!.words[a - 1])) a--;
+      while (same(doc!.words[b])) b++;
+    }
+    setModal({ kind: "passage", from: a, to: b });
   };
   const show = (i: number) => body.current?.querySelector(`[data-i="${i}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
   const cutSel = () => doc && sel && selKept && act({ action: "cut", spans: spansOf(doc, selIdx) }, "Texte coupé");
@@ -141,7 +161,7 @@ export function TextPanel() {
     if (a !== undefined && b !== undefined) setSel([Math.min(a, b), Math.max(a, b) + 1]);
   };
 
-  // ⌫ cuts the selection, Esc drops it, ⌘Z undoes the last change.
+  // ⌫ cuts the selection, Esc drops it (⌘Z is the montage view's, for the whole app).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest("input, textarea, select")) return;
@@ -154,21 +174,22 @@ export function TextPanel() {
         e.preventDefault();
         void cutSel();
       } else if (e.key === "Escape" && sel) clear();
-      else if (e.key.toLowerCase() === "z" && e.metaKey && !e.shiftKey && !locked) {
-        e.preventDefault();
-        void attempt(() => post("/api/undo"), "Annulé");
-      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  // The word the rush player is on.
+  // The word being heard: in the modal's clip when one plays, else under the timeline's playhead.
   useEffect(() => {
     let lastEl: Element | null | undefined;
     const update = () => {
       const { assetId, t } = sourceClock.get();
-      const i = doc && t >= 0 ? doc.words.findIndex((w) => w.assetId === assetId && t >= w.start && t < w.end + 0.05) : -1;
+      const f = playhead.get();
+      const i = !doc
+        ? -1
+        : t >= 0
+          ? doc.words.findIndex((w) => w.assetId === assetId && t >= w.start && t < w.end + 0.05)
+          : doc.words.findIndex((w) => w.frame !== undefined && f >= w.frame && f < (w.frameEnd ?? w.frame + 1));
       const el = i >= 0 ? body.current?.querySelector(`[data-i="${i}"]`) : null;
       if (el === lastEl) return;
       lastEl?.classList.remove("now");
@@ -178,8 +199,10 @@ export function TextPanel() {
     };
     update();
     const off = sourceClock.subscribe(update);
+    const offPlayhead = playhead.subscribe(update);
     return () => {
       off();
+      offPlayhead();
       lastEl?.classList.remove("now");
     };
   }, [doc]);
@@ -209,7 +232,6 @@ export function TextPanel() {
     <>
       <div className="rp-body scroll tx">
         {claudeHere && <div className="tx-note">Claude travaille sur ce reel : le texte se modifie à nouveau quand il a fini.</div>}
-        {!claudeHere && stale && !empty && <div className="tx-note">Le montage a changé depuis {last ? `V${last.n}` : "le dernier rendu"} : clique sur « Rendre » pour voir la vidéo.</div>}
 
         {!empty && (groups.length > 0 || searching || toSearch.pending.length > 0 || toSearch.waiting || montage.takes) && (
           <div className="tk-list">
@@ -243,9 +265,9 @@ export function TextPanel() {
                 n={n + 1}
                 doc={doc}
                 locked={locked}
-                onPlay={(t) => {
-                  play(t.from, t.to);
-                  show(t.from);
+                onOpen={(k) => {
+                  setModal({ kind: "takes", g, focus: k });
+                  show(g.takes[k]!.from);
                 }}
                 act={act}
               />
@@ -284,7 +306,7 @@ export function TextPanel() {
                     </div>
                   )}
                   {m && first && (
-                    <button className="tx-tl" onClick={() => play(m.g.takes[m.k]!.from, m.g.takes[m.k]!.to)} title="Écouter cette prise">
+                    <button className="tx-tl" onClick={() => setModal({ kind: "takes", g: m.g, focus: m.k })} title="Comparer les prises de cette phrase">
                       Prise {m.k + 1}/{m.g.takes.length}
                       {m.g.takes[m.k]!.kept >= 0.5 && m.g.status === "resolved" && <Check size={10} />}
                     </button>
@@ -313,7 +335,7 @@ export function TextPanel() {
               {selIdx.length} mot{selIdx.length > 1 ? "s" : ""}
             </span>
             <div className="sp" />
-            <button className="btn ghost" onClick={() => play(sel[0], sel[1])} title="Écouter le passage">
+            <button className="btn ghost" onClick={() => play(sel[0], sel[1], true)} title={selCut ? "Écouter le passage (hors du montage)" : "Lire ce passage dans la timeline"}>
               <Play size={12} />
             </button>
             {selCut > 0 && (
@@ -330,19 +352,97 @@ export function TextPanel() {
             )}
           </>
         ) : (
-          <span className="c2">Clic sur un mot : écouter le rush. Sélectionne du texte puis ⌫ pour le couper. ⌘Z annule.</span>
+          <span className="c2">Clic sur un mot : y aller dans la timeline (coupé : l'écouter). Sélectionne du texte puis ⌫ pour le couper. ⌘Z annule.</span>
         )}
       </div>
+      {modal?.kind === "takes" && (
+        <TakesModal
+          g={groups.find((x) => x.id === modal.g.id) ?? modal.g}
+          doc={doc}
+          focus={modal.focus}
+          locked={locked}
+          clipOf={clipOf}
+          act={act}
+          onClose={() => setModal(undefined)}
+        />
+      )}
+      {modal?.kind === "passage" &&
+        (() => {
+          const ws = doc.words.slice(modal.from, modal.to);
+          const cut = ws.filter((w) => !isKept(w)).length;
+          const clip: SourceClip = {
+            ...clipOf(modal.from, modal.to),
+            label: cut ? "Passage coupé" : "Passage",
+            status: cut === ws.length ? "hors du montage" : cut ? "en partie coupé" : "dans le montage",
+            action: cut
+              ? {
+                  label: "Remettre dans le montage",
+                  disabled: locked,
+                  onClick: () => {
+                    void act({ action: "restore", spans: spansOf(doc, Array.from({ length: modal.to - modal.from }, (_, k) => modal.from + k)) }, "Texte remis");
+                    setModal(undefined);
+                  },
+                }
+              : undefined,
+          };
+          return <SourceModal title="Écouter le rush" clips={[clip]} onClose={() => setModal(undefined)} />;
+        })()}
     </>
   );
 }
 
-/** A group of repeated takes: hear each one, keep one (the others are cut), or say it is not a repeat. */
-function TakeCard({ g, n, doc, locked, onPlay, act }: { g: TakeGroup; n: number; doc: TextDoc; locked: boolean; onPlay: (t: Take) => void; act: (a: TextAction, ok?: string) => Promise<void> }) {
+/** The takes of a repeated line side by side: watch them, keep one (the others are cut), or say it is not a repeat. */
+function TakesModal({ g, doc, focus, locked, clipOf, act, onClose }: { g: TakeGroup; doc: TextDoc; focus: number; locked: boolean; clipOf: (from: number, to: number) => Omit<SourceClip, "label" | "status" | "action">; act: (a: TextAction, ok?: string) => Promise<void>; onClose: () => void }) {
   const keptAt = g.takes.map((t) => t.kept >= 0.5);
-  const [choice, setChoice] = useState(g.status === "open" ? g.takes.length - 1 : Math.max(0, keptAt.lastIndexOf(true)));
   const lastTake = g.takes.at(-1)!;
-  const chosenIn = keptAt[choice] && g.status === "resolved";
+  const clips: SourceClip[] = g.takes.map((t, k) => {
+    const chosen = g.status === "resolved" && keptAt[k];
+    return {
+      ...clipOf(t.from, t.to),
+      label: `Prise ${k + 1}`,
+      status: chosen ? "gardée" : keptAt[k] ? "dans le montage" : "coupée",
+      action: {
+        label: chosen ? "Gardée" : "Garder celle-ci",
+        disabled: locked || chosen,
+        onClick: () => {
+          void act({ action: "keep", choices: [{ group: g.id, take: k }] }, `Prise ${k + 1} gardée`);
+          onClose();
+        },
+      },
+    };
+  });
+  return (
+    <SourceModal
+      title={`Prises en double · ${g.takes.length} prises`}
+      quote={wordsText(doc, lastTake.from, lastTake.to, 120)}
+      note={g.note}
+      clips={clips}
+      focus={focus}
+      onClose={onClose}
+      footer={
+        g.status === "open" && (
+          <button
+            className="btn ghost"
+            disabled={locked}
+            onClick={() => {
+              void act({ action: "dismiss", groups: [g.id] });
+              onClose();
+            }}
+            title="Ce ne sont pas des prises du même plan"
+          >
+            Pas un doublon
+          </button>
+        )
+      }
+    />
+  );
+}
+
+/** A group of repeated takes in the panel: which take is in the montage; the choice is made in the modal. */
+function TakeCard({ g, n, doc, locked, onOpen, act }: { g: TakeGroup; n: number; doc: TextDoc; locked: boolean; onOpen: (k: number) => void; act: (a: TextAction, ok?: string) => Promise<void> }) {
+  const keptAt = g.takes.map((t) => t.kept >= 0.5);
+  const lastTake = g.takes.at(-1)!;
+  const chosen = g.status === "resolved" ? keptAt.lastIndexOf(true) : -1;
   return (
     <div className={`tk ${g.status}`}>
       <div className="tk-q">
@@ -351,36 +451,32 @@ function TakeCard({ g, n, doc, locked, onPlay, act }: { g: TakeGroup; n: number;
       </div>
       {g.note && <div className="tk-note">{g.note}</div>}
       <div className="tk-row">
-        {g.takes.map((t, k) => (
-          <button
-            key={k}
-            className={`tk-chip ${k === choice ? "on" : ""} ${keptAt[k] ? "" : "cut"}`}
-            onClick={() => {
-              setChoice(k);
-              onPlay(t);
-            }}
-            title={`Écouter la prise ${k + 1}${keptAt[k] ? "" : " (coupée)"}`}
-          >
-            <Play size={10} />
+        {g.takes.map((_, k) => (
+          <button key={k} className={`tk-chip ${k === chosen ? "on" : ""} ${keptAt[k] ? "" : "cut"}`} onClick={() => onOpen(k)} title={`Voir la prise ${k + 1}${keptAt[k] ? "" : " (coupée)"}`}>
             {k + 1}
           </button>
         ))}
       </div>
       <div className="tk-row">
-        {chosenIn ? (
-          <span className="c2 tk-done">
-            <Check size={12} />
-            Prise {choice + 1} gardée
-          </span>
+        {g.status === "open" ? (
+          <>
+            <button className="btn pri" onClick={() => onOpen(g.takes.length - 1)}>
+              Comparer les prises
+            </button>
+            <button className="btn ghost" disabled={locked} onClick={() => act({ action: "dismiss", groups: [g.id] })} title="Ce ne sont pas des prises du même plan">
+              Pas un doublon
+            </button>
+          </>
         ) : (
-          <button className="btn pri" disabled={locked} onClick={() => act({ action: "keep", choices: [{ group: g.id, take: choice }] }, `Prise ${choice + 1} gardée`)}>
-            Garder la prise {choice + 1}
-          </button>
-        )}
-        {g.status === "open" && (
-          <button className="btn ghost" disabled={locked} onClick={() => act({ action: "dismiss", groups: [g.id] })} title="Ce ne sont pas des prises du même plan">
-            Pas un doublon
-          </button>
+          <>
+            <span className="c2 tk-done">
+              <Check size={12} />
+              {chosen >= 0 ? `Prise ${chosen + 1} gardée` : "Aucune prise gardée"}
+            </span>
+            <button className="btn ghost" onClick={() => onOpen(Math.max(0, chosen))}>
+              Revoir
+            </button>
+          </>
         )}
       </div>
     </div>

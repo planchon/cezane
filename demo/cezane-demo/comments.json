@@ -2,7 +2,7 @@
   {
     "id": "k_od6shu",
     "n": 1,
-    "status": "in_progress",
+    "status": "draft",
     "anchor": {
       "kind": "montage",
       "montageId": "m",
@@ -18,48 +18,18 @@
         "clipId": "c_yqcwcn",
         "assetId": "a_vk1uar",
         "srcTime": 8.666633333333333
-      }
+      },
+      "revision": 3
     },
-    "thread": [
-      {
-        "author": "user",
-        "text": "Le texte derrière elle est presque entièrement caché par sa tête : remonte-le au-dessus de sa tête et grossis-le pour qu'on le lise.",
-        "at": "2026-11-16T00:33:18.043Z"
-      },
-      {
-        "author": "claude",
-        "text": "Texte remonté (haut de l'écran) et grossi (150px). Sa tête occupe tout le haut du cadre, donc j'ai retiré le détourage : le texte passe maintenant devant elle et se lit en entier.",
-        "at": "2026-11-16T00:33:46.062Z"
-      },
-      {
-        "author": "user",
-        "text": "Lisible maintenant, mais je veux garder l'effet texte DERRIÈRE elle (détourage) : c'est le but du plan. Le mot peut passer derrière ses cheveux, tant qu'on le lit.",
-        "at": "2026-11-16T00:35:02.692Z"
-      },
-      {
-        "author": "claude",
-        "text": "Détourage rétabli : le texte « VLOG WEEK » (en haut, 150px) passe maintenant derrière elle et ses cheveux, et reste lisible.",
-        "at": "2026-11-16T00:35:24.885Z"
-      },
-      {
-        "author": "user",
-        "text": "À f230 on ne lit plus que « V » et « W » : sa tête cache tout le mot. Descends le texte vers y≈0.3 et grossis-le beaucoup (≈230 px) pour que les lettres dépassent de chaque côté de sa tête. Vérifie sur f200, f230 et f260.",
-        "at": "2026-11-16T00:36:16.610Z"
-      },
-      {
-        "author": "claude",
-        "text": "J'ai descendu le texte à y=0.3 et grossi à 230px, avec le détourage conservé. À f200 on lit « VLO / WE ». À f230 et f260 la tête remplit presque tout le cadre et ne laisse que « V » et « W » à gauche, donc ce n'est pas réglé sur ces frames. Les lettres ne peuvent pas dépasser de chaque côté d'une tête aussi large. Pistes : raccourcir le texte à f190–215, où la tête est plus petite, ou le faire passer devant elle sur la fin du plan. Dis-moi laquelle tu préfères.",
-        "at": "2026-11-16T00:36:32.787Z"
-      }
-    ],
     "snapshot": ".cezane/comments/k_od6shu.jpg",
-    "fixedIn": "v2",
-    "createdAt": "2026-11-16T00:33:18.043Z"
+    "createdAt": "2026-11-16T00:33:18.043Z",
+    "text": "Le texte derrière elle est presque entièrement caché par sa tête : remonte-le au-dessus de sa tête et grossis-le pour qu'on le lise.\nLisible maintenant, mais je veux garder l'effet texte DERRIÈRE elle (détourage) : c'est le but du plan. Le mot peut passer derrière ses cheveux, tant qu'on le lit.\nÀ f230 on ne lit plus que « V » et « W » : sa tête cache tout le mot. Descends le texte vers y≈0.3 et grossis-le beaucoup (≈230 px) pour que les lettres dépassent de chaque côté de sa tête. Vérifie sur f200, f230 et f260.",
+    "note": "J'ai descendu le texte à y=0.3 et grossi à 230px, avec le détourage conservé. À f200 on lit « VLO / WE ». À f230 et f260 la tête remplit presque tout le cadre et ne laisse que « V » et « W » à gauche, donc ce n'est pas réglé sur ces frames. Les lettres ne peuvent pas dépasser de chaque côté d'une tête aussi large. Pistes : raccourcir le texte à f190–215, où la tête est plus petite, ou le faire passer devant elle sur la fin du plan. Dis-moi laquelle tu préfères."
   },
   {
     "id": "k_f0ynua",
     "n": 2,
-    "status": "validated",
+    "status": "done",
     "anchor": {
       "kind": "montage",
       "montageId": "m",
@@ -73,38 +43,19 @@
         "clipId": "c_j8zz7d",
         "assetId": "a_vk1uar",
         "srcTime": 20.666666666666668
-      }
+      },
+      "revision": 3
     },
-    "thread": [
-      {
-        "author": "user",
-        "text": "On ne voit pas l'iPhone en entier : dézoome pour montrer tout le téléphone, avec le fond peint autour.",
-        "at": "2026-11-16T00:33:18.045Z"
-      },
-      {
-        "author": "claude",
-        "text": "J'ai retiré le zoom du plan iPhone (690-765) : le téléphone s'affiche en entier avec le fond peint autour. Si tu parlais du plan navigateur à 620f, dis-le-moi.",
-        "at": "2026-11-16T00:33:47.091Z"
-      },
-      {
-        "author": "user",
-        "text": "L'iPhone est toujours zoomé dans la V2 : il faut retirer le zoom (props zoom à null).",
-        "at": "2026-11-16T00:35:02.693Z"
-      },
-      {
-        "author": "claude",
-        "text": "Zoom de l'iPhone retiré (zoom et zoomAt à null) : le téléphone s'affiche en entier avec le fond peint autour.",
-        "at": "2026-11-16T00:35:25.492Z"
-      }
-    ],
     "snapshot": ".cezane/comments/k_f0ynua.jpg",
-    "fixedIn": "v2",
-    "createdAt": "2026-11-16T00:33:18.045Z"
+    "createdAt": "2026-11-16T00:33:18.045Z",
+    "text": "On ne voit pas l'iPhone en entier : dézoome pour montrer tout le téléphone, avec le fond peint autour.\nL'iPhone est toujours zoomé dans la V2 : il faut retirer le zoom (props zoom à null).",
+    "note": "Zoom de l'iPhone retiré (zoom et zoomAt à null) : le téléphone s'affiche en entier avec le fond peint autour.",
+    "doneAt": 5
   },
   {
     "id": "k_mejpcc",
     "n": 3,
-    "status": "validated",
+    "status": "done",
     "anchor": {
       "kind": "montage",
       "montageId": "m",
@@ -115,28 +66,19 @@
         "clipId": "c_2o1wv7",
         "assetId": "a_13uigk",
         "srcTime": 2.6666666666666665
-      }
-    },
-    "thread": [
-      {
-        "author": "user",
-        "text": "Sur ce passage, ajoute un emoji ☕ qui pop pendant le plan du café.",
-        "at": "2026-11-16T00:33:18.046Z"
       },
-      {
-        "author": "claude",
-        "text": "Emoji ☕ ajouté en pop à 485-525f, pendant le plan du café.",
-        "at": "2026-11-16T00:33:47.606Z"
-      }
-    ],
+      "revision": 3
+    },
     "snapshot": ".cezane/comments/k_mejpcc.jpg",
-    "fixedIn": "v2",
-    "createdAt": "2026-11-16T00:33:18.046Z"
+    "createdAt": "2026-11-16T00:33:18.046Z",
+    "text": "Sur ce passage, ajoute un emoji ☕ qui pop pendant le plan du café.",
+    "note": "Emoji ☕ ajouté en pop à 485-525f, pendant le plan du café.",
+    "doneAt": 5
   },
   {
     "id": "k_a4edxq",
     "n": 4,
-    "status": "validated",
+    "status": "done",
     "anchor": {
       "kind": "montage",
       "montageId": "m",
@@ -150,28 +92,19 @@
         "clipId": "c_j8zz7d",
         "assetId": "a_vk1uar",
         "srcTime": 21
-      }
-    },
-    "thread": [
-      {
-        "author": "user",
-        "text": "L'URL de Rewind est rewind.codes, pas rewind.app.",
-        "at": "2026-11-16T00:35:02.696Z"
       },
-      {
-        "author": "claude",
-        "text": "URL corrigée : rewind.codes dans le plan navigateur.",
-        "at": "2026-11-16T00:35:25.848Z"
-      }
-    ],
+      "revision": 5
+    },
     "snapshot": ".cezane/comments/k_a4edxq.jpg",
-    "fixedIn": "v3",
-    "createdAt": "2026-11-16T00:35:02.696Z"
+    "createdAt": "2026-11-16T00:35:02.696Z",
+    "text": "L'URL de Rewind est rewind.codes, pas rewind.app.",
+    "note": "URL corrigée : rewind.codes dans le plan navigateur.",
+    "doneAt": 6
   },
   {
     "id": "k_scmt80",
     "n": 5,
-    "status": "validated",
+    "status": "done",
     "anchor": {
       "kind": "montage",
       "montageId": "m_jmdvsc",
@@ -185,27 +118,18 @@
         "clipId": "c_7dd132",
         "assetId": "a_vk1uar",
         "srcTime": 7.699966666666667
-      }
-    },
-    "thread": [
-      {
-        "author": "user",
-        "text": "attention on ne voit pas le logo\nmets le au premier plan",
-        "at": "2026-11-16T22:51:32.662Z"
       },
-      {
-        "author": "claude",
-        "text": "J'ai supprimé le détourage (f190–280) : « Vlog week » passe devant la tête et se lit en entier sur f200, f231 et f260. Cela règle aussi le commentaire #1.",
-        "at": "2026-11-16T22:51:49.579Z"
-      }
-    ],
+      "revision": 11
+    },
     "snapshot": ".cezane/comments/k_scmt80.jpg",
-    "createdAt": "2026-11-16T22:51:32.662Z"
+    "createdAt": "2026-11-16T22:51:32.662Z",
+    "text": "attention on ne voit pas le logo\nmets le au premier plan",
+    "note": "J'ai supprimé le détourage (f190–280) : « Vlog week » passe devant la tête et se lit en entier sur f200, f231 et f260. Cela règle aussi le commentaire #1."
   },
   {
     "id": "k_bdthya",
     "n": 6,
-    "status": "validated",
+    "status": "done",
     "anchor": {
       "kind": "montage",
       "montageId": "m_jmdvsc",
@@ -219,38 +143,19 @@
         "clipId": "c_j8zz7d",
         "assetId": "a_vk1uar",
         "srcTime": 20.2
-      }
+      },
+      "revision": 12
     },
-    "thread": [
-      {
-        "author": "user",
-        "text": "le texte des caption est trop au milieu de l'image sur toute la vidéo",
-        "at": "2026-11-16T22:53:59.020Z"
-      },
-      {
-        "author": "claude",
-        "text": "J'ai descendu les captions sur toute la vidéo (y=0.72 au lieu de 0.65), style clean conservé. Elles restent au-dessus de la zone UI TikTok.",
-        "at": "2026-11-16T22:55:01.883Z"
-      },
-      {
-        "author": "user",
-        "text": "encore plus bas",
-        "at": "2026-11-16T22:58:18.826Z"
-      },
-      {
-        "author": "claude",
-        "text": "Captions descendues encore (y=0.8 au lieu de 0.72) sur toute la vidéo. Attention : elles approchent de la zone UI TikTok (bas ~30%), dis-moi si c'est trop.",
-        "at": "2026-11-16T22:58:40.367Z"
-      }
-    ],
     "snapshot": ".cezane/comments/k_bdthya.jpg",
     "createdAt": "2026-11-16T22:53:59.020Z",
-    "fixedIn": "v8"
+    "text": "le texte des caption est trop au milieu de l'image sur toute la vidéo\nencore plus bas",
+    "note": "Captions descendues encore (y=0.8 au lieu de 0.72) sur toute la vidéo. Attention : elles approchent de la zone UI TikTok (bas ~30%), dis-moi si c'est trop.",
+    "doneAt": 14
   },
   {
     "id": "k_1ekzil",
     "n": 7,
-    "status": "validated",
+    "status": "done",
     "anchor": {
       "kind": "montage",
       "montageId": "m_jmdvsc",
@@ -264,31 +169,12 @@
         "clipId": "c_j8zz7d",
         "assetId": "a_vk1uar",
         "srcTime": 27.166666666666668
-      }
+      },
+      "revision": 12
     },
-    "thread": [
-      {
-        "author": "user",
-        "text": "met ce texte dans une police sans serif",
-        "at": "2026-11-16T22:54:27.138Z"
-      },
-      {
-        "author": "claude",
-        "text": "Pas réglé : le composant Counter n'a pas de prop de police. J'ai essayé fontFamily sans serif, mais le rendu reste en serif à f815. Il faut modifier le composant (ou le remplacer par un Title sans serif, sans l'animation de comptage). Dis-moi si tu veux l'un des deux.",
-        "at": "2026-11-16T22:55:03.090Z"
-      },
-      {
-        "author": "user",
-        "text": "modifie le component",
-        "at": "2026-11-16T23:00:17.487Z"
-      },
-      {
-        "author": "claude",
-        "text": "J'ai modifié le composant Counter : il utilise maintenant Inter Tight (sans serif) pour le chiffre et le label, et j'ai retiré la prop fontFamily qui ne servait à rien. Visible à f815.",
-        "at": "2026-11-16T23:02:19.052Z"
-      }
-    ],
     "snapshot": ".cezane/comments/k_1ekzil.jpg",
-    "createdAt": "2026-11-16T22:54:27.138Z"
+    "createdAt": "2026-11-16T22:54:27.138Z",
+    "text": "met ce texte dans une police sans serif\nmodifie le component",
+    "note": "J'ai modifié le composant Counter : il utilise maintenant Inter Tight (sans serif) pour le chiffre et le label, et j'ai retiré la prop fontFamily qui ne servait à rien. Visible à f815."
   }
 ]

@@ -67,17 +67,16 @@ export function shotsOf(m?: Montage): Shot[] {
     });
 }
 
-/** Open comments (not validated) per clip they were made on. */
+/** Open comments (to send, or with Claude) per clip they were made on. */
 export function openCommentsByClip(comments: Comment[]) {
   const by = new Map<string, Comment[]>();
   for (const c of comments) {
-    if (c.anchor.kind !== "montage" || c.status === "validated" || !c.anchor.content) continue;
+    if (c.anchor.kind !== "montage" || c.status === "done" || !c.anchor.content) continue;
     const id = c.anchor.content.clipId;
     by.set(id, [...(by.get(id) ?? []), c]);
   }
   return by;
 }
 
-/** Avatar shown for a comment: C once Claude fixed it, grey once validated, P otherwise. */
-export const commentAvatar = (c: Comment): { cls: string; letter: string } =>
-  c.status === "fixed" ? { cls: "cl", letter: "C" } : c.status === "validated" ? { cls: "done", letter: "P" } : { cls: "me", letter: "P" };
+/** Avatar shown for a comment: C while Claude has it, P while it waits to be sent. */
+export const commentAvatar = (c: Comment): { cls: string; letter: string } => (c.status === "sent" ? { cls: "cl", letter: "C" } : { cls: "me", letter: "P" });

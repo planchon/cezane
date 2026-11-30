@@ -7,12 +7,12 @@ comme les pages Figma : **Montage** et **Canvas** ([projet.md](projet.md)).
 
 ```
 ┌───────────────────────────────────────────────────────────────────┐
-│ Cezane   Montage · Canvas                   V4 ▾   Claude ●  Export │
+│ Cezane   Montage · Canvas                          Claude ●  Export │
 ├──────────┬────────────────────────────────────────┬───────────────┤
 │ Assets   │              ┌──────────┐              │ Commentaires  │
-│          │              │  vidéo   │ ①            │  3 brouillons │
-│          │              │  9:16    │   ┌───┐      │  2 en cours   │
-│          │              │          │   │ ② │      │  5 corrigés   │
+│          │              │  vidéo   │ ①            │  3 à envoyer  │
+│          │              │  9:16    │   ┌───┐      │  2 chez Claude│
+│          │              │          │   │ ② │      │               │
 │          │              └──────────┘   └───┘      │ [Envoyer à    │
 │          │                                        │  Claude (3)]  │
 ├──────────┴────────────────────────────────────────┴───────────────┤
@@ -21,11 +21,13 @@ comme les pages Figma : **Montage** et **Canvas** ([projet.md](projet.md)).
 └───────────────────────────────────────────────────────────────────┘
 ```
 
-- Au centre, le lecteur du rendu de la version affichée, avec les épingles et les zones des
-  commentaires proches de l'instant courant.
-- En bas, la timeline : pistes, tête de lecture, commentaires (épingles et plages), passages
-  modifiés depuis la version précédente.
-- En haut, le sélecteur de version (V4 ▾), l'état de Claude et l'export.
+- Au centre, le lecteur direct : il joue le montage tel qu'il est, sans rendu
+  ([vitesse.md](vitesse.md)), avec les épingles et les zones des commentaires proches de
+  l'instant courant.
+- En bas, la timeline : pistes, tête de lecture, commentaires (épingles et plages), plans dont
+  la préparation est en cours (détourage, LUT).
+- En haut, l'état de Claude et « Exporter », avec la date du dernier export et si le montage a
+  changé depuis.
 
 ## Écran Canvas
 
@@ -70,8 +72,10 @@ Un sélecteur flottant en haut de la zone de travail : **Timeline · Canvas · M
 - **Panneau de droite contextuel** : propriétés de la sélection, commentaires, texte du reel
   (couper, remettre, choisir les prises en double, [texte.md](texte.md)) ou activité de Claude.
 - **Barre de prompt** dans le canvas, qui apparaît quand une sélection peut servir à générer.
-- **Fil d'activité de Claude** : chaque outil appelé, en direct, et les demandes de permission
-  à valider. L'interface sert surtout à regarder ce qui se passe et à rester attentif.
+- **Fil d'activité de Claude** : toute la session de montage en cours sur le reel, avec mes
+  demandes, chaque outil appelé en direct et les demandes de permission à valider ; le choix du
+  modèle (sessions et prises en double) et « Nouvelle session ». L'interface sert surtout à
+  regarder ce qui se passe et à rester attentif.
 
 ## Raccourcis
 

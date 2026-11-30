@@ -8,7 +8,7 @@ Chaque décision avec sa raison et les options écartées. Décisions prises les
 **D1 — Un outil perso, local, vertical d'abord.** Un seul utilisateur, sur son Mac. Format
 principal 1080×1920 (TikTok, Reels, Shorts).
 
-**D2 — Je relis le rendu final, pas une preview.** La latence de rendu est acceptable ; on
+**D2 — Je relis le rendu final, pas une preview.** *Révisée le 30 novembre par D48.* La latence de rendu est acceptable ; on
 optimise le temps de rendu (cache par segments) plutôt que de construire un lecteur temps réel.
 *Écarté* : une preview temps réel façon Premiere, un projet à part entière.
 
@@ -16,10 +16,12 @@ optimise le temps de rendu (cache par segments) plutôt que de construire un lec
 que fait Claude et me permet de rester attentif.
 
 **D4 — Interface à la Figma, outil commentaire au centre.** Barre d'outils minimale ; épingles et
-zones sur les frames, plages sur la timeline ; versions comparables.
+zones sur les frames, plages sur la timeline ; versions comparables. *Les versions sont retirées le
+30 novembre (D50).*
 
-**D5 — Claude marque « corrigé », moi seul je valide.** Un commentaire n'est jamais fermé sans
-que j'aie vu le résultat.
+**D5 — Claude marque « corrigé », moi seul je valide.** *Remplacée le 30 novembre par D53* (les
+commentaires vont en aller simple). Un commentaire n'est jamais fermé sans que j'aie vu le
+résultat.
 
 **D6 — Deux usages : monter des rushes, et créer des vidéos 100 % IA.** Les assets peuvent venir
 de l'IA (script, personnages, images, vidéos, voix, musique).
@@ -51,7 +53,8 @@ changer d'avis ne touche qu'un adaptateur.
 on peut aussi lancer Claude depuis la ligne de commande.
 
 **D13 — Frugalité en tokens.** Grilles d'images, zoom ciblé, texte d'abord, dossier de
-commentaire préparé, éditions groupées, `--strict-mcp-config`, sessions courtes.
+commentaire préparé, éditions groupées, `--strict-mcp-config`, sessions courtes. *Révisée le 30
+novembre* : une conversation par session de montage (D54) et seulement les outils de Claude Code utiles (D56).
 
 ## Vidéo
 
@@ -153,7 +156,7 @@ les mots déjà dits sont blancs, les suivants à 40 % d'opacité. Aucun changem
 le mot actif (le style `pill` reste une option). Une page trop longue rapetisse au lieu de passer
 sur deux lignes.
 
-**D38 — L'étalonnage passe par des LUT 3D sur des copies en cache.** Un `grade` (LUT, intensité,
+**D38 — L'étalonnage passe par des LUT 3D sur des copies en cache.** *Révisée le 30 novembre par D51 (LUT en direct sur le GPU).* Un `grade` (LUT, intensité,
 vignettage) se règle sur le montage et se surcharge par clip. Le serveur prépare une copie
 étalonnée de chaque source (vidéo et détourage) avec ffmpeg `lut3d`, mise en cache par contenu de
 LUT et intensité ; le rendu la lit à la place de l'original. Le texte et les graphismes ne sont
@@ -166,7 +169,7 @@ scène de capture rejoue ces interactions avec le curseur à la Figma, aux bons 
 enregistré par Chrome (horodatage exact). Sur iOS, les instants notés sont recalés sur les
 changements visibles de l'image.
 
-**D47 — Les prises en double : Claude les trouve, je choisis.** Le texte du reel est un onglet
+**D47 — Les prises en double : Claude les trouve, je choisis.** *Révisée le 30 novembre par D57* (les prises se comparent dans une fenêtre, pas au centre). Le texte du reel est un onglet
 du panneau de droite (Texte), à côté de Commentaires et Claude. On y coupe du texte (⌫) ou on
 remet du texte barré, et un clic sur un mot lit le rush au centre, sans rendu. Ce qui est un
 doublon, c'est Claude qui le décide, pas un calcul : une session courte (outil `takes` seul, texte
@@ -176,3 +179,111 @@ dernière prise est présélectionnée, et « Garder les dernières partout » t
 Options écartées : une vue Texte à part entière, une détection déterministe (même avec Claude en
 complément), une recherche seulement sur bouton, Claude qui garde la dernière prise d'office ou
 présélectionne celle qu'il préfère. Détails dans [texte.md](texte.md).
+
+## Vitesse (29 et 30 novembre 2026)
+
+Le détail est dans [vitesse.md](vitesse.md), avec les mesures du 29 sur le projet 2911.
+
+**D40 — On travaille sur des proxys, on exporte en pleine résolution.** Un proxy de 960 px est
+fait en premier à l'import, et tout ce qui sert à travailler le lit (lecteur, `look`, détourage
+et LUT du lecteur). La copie pleine résolution n'est préparée qu'au premier export. *Écarté* :
+préparer la pleine résolution en arrière-plan dès l'import (du disque et du calcul pour des
+rushes qu'on ne garde pas). *Révisée le 30* : plus de brouillons à rendre (D48, D50).
+
+**D41 — L'import se fait en deux branches parallèles.** L'image d'un côté, le son et la
+transcription de l'autre : ils n'utilisent pas le même matériel. Chaque résultat est publié dès
+qu'il existe.
+
+**D42 — Le premier montage part de la transcription.** Claude commence dès que les A-rolls ont
+leur transcription et leurs silences. Les outils qui ont besoin de l'image attendent le proxy.
+
+**D43 — Le contexte est dans le premier message.** Le serveur y met le résumé du projet et les
+dossiers des commentaires. *Pourquoi* : `overview` puis `comment_context` coûtaient deux tours du
+modèle. Mesuré le 29 : environ 2 s par session, donc fait en dernier.
+
+**D44 — Brouillons en encodage matériel.** *Abandonnée le 30* : sans versions, il n'y a plus de
+brouillon. L'export reste en x264, CRF 18.
+
+**D45 — Segments de 3 s au plus.** *Reportée le 30* : le rendu ne sert plus qu'à l'export. On
+garde 5 s.
+
+**D46 — Le passage commenté d'abord.** *Remplacée le 30 par D48* : le lecteur direct montre tout
+le montage tout de suite.
+
+**D48 — Je relis dans un lecteur direct, pas dans un rendu.** L'app joue la composition
+`Timeline` avec le lecteur de Remotion, sur les proxys : couper un plan, déplacer un titre ou une
+image se voit tout de suite. Le rendu vidéo ne sert qu'à l'export, à la demande. Une source en
+cours de préparation (détourage, LUT) est jouée sans ce traitement en attendant. *Pourquoi* : le
+29, chaque petite remarque coûtait un rendu (25 à 75 s) en plus du travail de Claude. Le lecteur
+utilise le même code que l'export, donc l'image reste la vraie. *Révise D2.*
+
+**D49 — La voix est traitée une fois par rush.** La chaîne voix tourne sur le rush entier, en
+cache. Le lecteur joue le son depuis ces voix traitées, sans mix ; l'export mixe avec ffmpeg et
+normalise à −14 LUFS. *Pourquoi* : le 29, le son était remixé en entier après chaque coupe
+(15,9 s pour une version sans aucun segment à rendre).
+
+**D50 — Plus de versions du montage.** Le montage est un seul état vivant. Disparaissent les
+versions (V1, V2…) et leurs rendus, le sélecteur, la comparaison A/B, la restauration d'une
+version, le rendu automatique après chaque session. Restent les révisions et les commentaires,
+ancrés sur le montage. Annuler (⌘Z) revient d'une révision ou de toute une session de Claude, et
+les passages qu'une session a changés sont surlignés sur la timeline. L'export écrase le précédent dans
+`Exports/<reel>.mp4`. Les variantes des éléments du canvas restent. *Révise D4.*
+
+**D51 — L'étalonnage se fait en direct, sur le GPU.** La LUT est un effet de la composition
+(`@remotion/effects`), appliqué au lecteur comme à l'export ; l'intensité est mélangée dans la LUT.
+Plus de copies étalonnées des sources. *Pourquoi* : changer de LUT ou d'intensité réencodait
+chaque source entière. *Révise D38.*
+
+**D52 — On ne détoure que ce que le montage montre.** Les passages des plans détourés et des
+plans sous un texte « derrière moi », élargis à une grille de 2 s, sur le proxy pour le lecteur et
+en pleine résolution pour l'export ; `look` ne détoure que les images qu'il montre. *Pourquoi* :
+le 29, détourer le rush entier a pris 10 min 40 s pour un plan de 2,3 s.
+
+## Claude et son contexte (30 novembre 2026)
+
+**D53 — Les commentaires vont en aller simple.** Je commente ce qui ne me plaît pas, Claude le
+traite et le commentaire quitte l'app. Plus de validation, plus de fil de discussion ni de
+réponses : je ne fais pas d'allers-retours avec Claude, je recommente ou j'annule. Claude clôt
+chaque commentaire avec une note d'une ligne ; s'il ne peut pas le faire, il me le renvoie avec la
+raison. Les commentaires traités restent pour Claude : dans sa conversation, et dans le contexte
+qu'on lui donne. Détails dans [commentaires.md](commentaires.md). *Remplace D5.*
+
+**D54 — Une conversation par session de montage.** Chaque envoi (commentaires, consigne,
+réparation) reprend la conversation Claude Code de la session en cours sur le reel : Claude garde
+ce qu'il a lu et pourquoi il a fait ses choix. Une session se termine après une heure sans envoi
+(le cache de Claude a expiré) ou avec un bouton ; la suivante repart du résumé du projet et de la
+mémoire (D55). Un message ne porte que la demande et l'endroit où elle pointe (la tête de lecture
+et le clip sélectionné, ou les dossiers des commentaires) : le projet est déjà dans la
+conversation, et Claude a les outils pour le relire (`overview` dit aussi ce que j'ai changé
+depuis son dernier message). Seul le premier message d'une session apporte le résumé du projet.
+Claude Code compacte seul, avec son propre réglage. *Écartés* : une seule conversation par reel pour
+toujours ; renvoyer à chaque message le résumé du projet et mes changements (Claude les a déjà, ou
+peut les lire) ; un processus Claude qui reste ouvert entre deux envois (il ne survit pas à la
+fermeture de l'app, pour gagner moins d'une seconde par envoi).
+
+**D55 — Claude a une mémoire, par projet et globale.** Deux fichiers Markdown, `Mémoire.md` à la
+racine du projet et `~/Cezane/Mémoire.md`, que Claude tient avec l'outil `memory` et que je peux
+modifier. C'est le relais entre deux sessions de montage : Claude la met à jour au fil de l'eau
+(mes consignes, la direction de chaque reel, ce qui reste à faire), pas dans un résumé de fin de
+session. Ils sont dans le prompt système de chaque session, relu à chaque requête. La mémoire
+automatique de Claude Code est coupée : elle serait cachée dans `~/.claude`, hors du projet.
+
+**D56 — Seuls les outils de Claude Code utiles sont chargés.** `--tools` limite les outils
+intégrés à ceux que mes autorisations couvrent (Bash, lecture, écriture, recherche, web). *Pourquoi*
+: mesuré le 30, les autres pesaient environ 51 000 des 67 700 tokens relus à chaque tour ; il en
+reste 16 500. Les sessions du benchmark relisaient 500 000 à 700 000 tokens chacune.
+
+**D57 — Le centre ne montre que le montage.** Le lecteur du centre ne joue que la timeline, et sa
+tête de lecture dit toujours où on est. Un passage qui n'est pas dans le montage (les prises d'une
+phrase redite, un passage coupé) s'écoute dans une fenêtre, et on y choisit : les prises côte à
+côte, « Garder celle-ci » sous chacune. Un clic sur un mot gardé déplace la tête de lecture.
+*Pourquoi* : un rush lu au centre à la place du montage laissait croire qu'il était dans la
+timeline. *Révise D47* (le clic sur un mot lisait le rush au centre).
+
+**D58 — Un mot mal transcrit se corrige dans la transcription.** La correction (« aile » →
+« reel ») est gardée dans le projet, mot par mot (`asset.wordFixes` : où il commence dans le rush,
+ce qu'il disait, ce qu'il dit), et tout ce qui lit la transcription l'applique : les sous-titres
+refaits, l'onglet Texte, les outils de Claude. Le cache partagé n'est pas touché. Claude passe par
+`fix_words`, qui corrige aussi les sous-titres du montage sur place. *Pourquoi* : le 30, une
+correction faite dans les sous-titres a sauté quand Claude les a refaits, et la réécriture des 341
+mots pour en changer deux lui prenait 36 s.

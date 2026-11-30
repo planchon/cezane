@@ -9,7 +9,7 @@ export const FOLDERS = {
   rushes: "Rushes", // imported footage, original file names
   generated: "Générés", // AI generations, `<prompt-slug>-01.png`
   captures: "Captures", // simulator and web captures
-  exports: "Exports", // rendered versions, `<reel-slug>-v3.mp4`
+  exports: "Exports", // the export of each reel, `<reel-slug>.mp4` (written over at each export)
 } as const;
 export type MediaFolder = (typeof FOLDERS)[keyof typeof FOLDERS];
 /** Folders the watcher follows: files added there from the Finder become assets. */

@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
   type Analysis,
@@ -8,19 +8,20 @@ import {
   type Montage,
   type Op,
   type Project,
+  type ExportRecord,
+  type SessionChanges,
   type Transcript,
-  type Version,
   applyOps,
+  applyWordFixes,
   CanvasDoc as CanvasDocSchema,
   Comment as CommentSchema,
   emptyMontage,
+  ExportRecord as ExportRecordSchema,
   Montage as MontageSchema,
   newId,
   Project as ProjectSchema,
-  Version as VersionSchema,
 } from "@cezane/core";
 import { ALL_FOLDERS, CACHE_DIR } from "@cezane/engine";
-import { legacyFailure } from "./failures";
 import { LAYOUT_VERSION, readLayout, writeLayout } from "./layout";
 import { type MigrationReport, migrateProject } from "./migrate";
 
@@ -36,6 +37,31 @@ const readJson = <T>(path: string, fallback: T): T => (existsSync(path) ? (JSON.
 export type Revision = { rev: number; at: string; author: "claude" | "user"; summary: string[]; reason?: string };
 
 const ACTIVE_REEL = ".cezane/active-reel.json";
+const EXPORTS = ".cezane/exports.json";
+const SESSIONS = ".cezane/sessions.json";
+const CONVERSATIONS = ".cezane/conversations.json";
+
+/**
+ * The Claude Code conversation of a reel, resumed at every send (comments, instructions): Claude
+ * keeps what it read and why it did things. `revision`: the reel's revision when Claude last
+ * finished (what the user changed after it is told at the next send).
+ */
+export type Conversation = { sessionId: string; startedAt: string; lastAt: string; revision: number; sends: number };
+
+/**
+ * Comments made before 2026-11-30 had a thread with Claude and a validation step. The user's
+ * messages become the text, Claude's last reply the note; fixed and validated are done, the rest
+ * goes back to the comments to send.
+ */
+export function legacyComment(c: Record<string, unknown>): Record<string, unknown> {
+  const thread = c.thread as { author?: string; text?: string }[] | undefined;
+  if (!Array.isArray(thread)) return c;
+  const { thread: _t, fixedAt, ...rest } = c;
+  const mine = thread.filter((m) => m.author !== "claude").map((m) => m.text ?? "");
+  const note = thread.filter((m) => m.author === "claude").at(-1)?.text;
+  const done = c.status === "fixed" || c.status === "validated";
+  return { ...rest, text: mine.join("\n") || "", ...(note ? { note } : {}), status: done ? "done" : "draft", ...(done && typeof fixedAt === "number" ? { doneAt: fixedAt } : {}) };
+}
 
 /**
  * One montage (reel) of the project and its revision history. Every change goes through `edit`,
@@ -115,14 +141,19 @@ export class ProjectStore {
   project!: Project;
   activeId!: string;
   comments: Comment[] = [];
-  versions: Version[] = [];
+  /** The export of each reel (by montage id): there are no versions, an export is written over the previous one. */
+  exports: Record<string, ExportRecord> = {};
+  /** What the last Claude session changed on each reel (by montage id). */
+  sessions: Record<string, SessionChanges> = {};
+  conversations: Record<string, Conversation> = {};
   private reels = new Map<string, Reel>();
   private memo = new Map<string, unknown>();
+  private fixedMemo = new Map<string, { base: Transcript; key: string; t: Transcript }>();
 
   constructor(readonly dir: string) {}
 
   static init(dir: string, name = basename(dir)): ProjectStore {
-    for (const d of ["montages", "canvases", "graphics", ".cezane/history", ".cezane/versions", ".cezane/renders", ".cezane/comments", ...ALL_FOLDERS])
+    for (const d of ["montages", "canvases", "graphics", ".cezane/history", ".cezane/exports", ".cezane/comments", ...ALL_FOLDERS])
       mkdirSync(join(dir, d), { recursive: true });
     if (!existsSync(join(dir, "cezane.json"))) {
       if (!readLayout(dir)) writeLayout(dir, { version: LAYOUT_VERSION, migratedAt: new Date().toISOString(), moves: {} });
@@ -133,7 +164,6 @@ export class ProjectStore {
       writeJson(join(dir, "montages", `${m.id}.json`), m);
       writeJson(join(dir, "canvases", `${canvas.id}.json`), canvas);
       writeJson(join(dir, "comments.json"), []);
-      writeJson(join(dir, "versions.json"), []);
       writeJson(join(dir, ".cezane/history/0.json"), m);
     }
     return new ProjectStore(dir).load();
@@ -148,7 +178,7 @@ export class ProjectStore {
   }
 
   load(): this {
-    for (const d of [".cezane/history", ".cezane/versions", ".cezane/renders", ".cezane/comments", ...ALL_FOLDERS]) mkdirSync(join(this.dir, d), { recursive: true });
+    for (const d of [".cezane/history", ".cezane/exports", ".cezane/comments", ...ALL_FOLDERS]) mkdirSync(join(this.dir, d), { recursive: true });
     this.project = ProjectSchema.parse(readJson(join(this.dir, "cezane.json"), {}));
     const ref = this.project.montages[0];
     if (!ref) throw new Error("project has no montage");
@@ -156,16 +186,50 @@ export class ProjectStore {
     this.activeId = this.project.montages.some((m) => m.id === saved) ? saved! : ref.id;
     this.reels.clear();
     this.reel();
-    this.comments = readJson<unknown[]>(join(this.dir, "comments.json"), []).map((c) => CommentSchema.parse(c));
-    this.versions = readJson<unknown[]>(join(this.dir, "versions.json"), []).map((v) => VersionSchema.parse(v));
-    // A render interrupted by a restart is not coming back. Failures saved before they were classified get a kind.
-    for (const v of this.versions) {
-      if (v.status === "rendering") {
-        const failure = legacyFailure(v, this.dir, true);
-        Object.assign(v, { status: "error", error: failure.message, failure });
-      } else if (v.status === "error" && !v.failure) v.failure = legacyFailure(v, this.dir);
+    let rawComments = readJson<Record<string, unknown>[]>(join(this.dir, "comments.json"), []);
+    this.dropVersions(rawComments);
+    if (rawComments.some((c) => Array.isArray(c.thread))) {
+      rawComments = rawComments.map(legacyComment);
+      writeJson(join(this.dir, "comments.json"), rawComments);
     }
+    this.comments = rawComments.map((c) => CommentSchema.parse(c));
+    for (const [id, e] of Object.entries(readJson<Record<string, unknown>>(this.path(EXPORTS), {}))) {
+      const r = ExportRecordSchema.safeParse(e);
+      if (!r.success) continue;
+      // An export interrupted by a restart is not coming back.
+      if (r.data.status === "rendering") Object.assign(r.data, { status: "error", error: "Export interrompu", failure: { kind: "interrupted", message: "Export interrompu (l'app ou le serveur s'est fermé)" } });
+      this.exports[id] = r.data;
+    }
+    this.sessions = readJson<Record<string, SessionChanges>>(this.path(SESSIONS), {});
+    this.conversations = readJson<Record<string, Conversation>>(this.path(CONVERSATIONS), {});
     return this;
+  }
+
+  /**
+   * Projects made before 2026-11-30 had versions (V1, V2…). Their comments now point at the
+   * revision of the version they were made on, "fixed in V3" becomes "fixed"; the versions'
+   * renders go (Exports/ keeps its files: hard links). versions.json is kept in .cezane/backup/.
+   */
+  private dropVersions(comments: Record<string, unknown>[]) {
+    const file = join(this.dir, "versions.json");
+    if (!existsSync(file)) return;
+    const versions = readJson<{ id: string; revision?: number }[]>(file, []);
+    const rev = new Map(versions.map((v) => [v.id, v.revision]));
+    for (const c of comments) {
+      const a = c.anchor as { kind?: string; versionId?: string; revision?: number } | undefined;
+      if (a?.kind === "montage" && a.versionId && a.revision === undefined) a.revision = rev.get(a.versionId);
+      if (typeof c.fixedIn === "string") {
+        const r = rev.get(c.fixedIn);
+        if (r !== undefined) c.fixedAt = r; // becomes doneAt (legacyComment)
+        delete c.fixedIn;
+      }
+      for (const m of (c.thread as Record<string, unknown>[] | undefined) ?? []) delete m.versionId;
+    }
+    writeJson(join(this.dir, "comments.json"), comments);
+    mkdirSync(join(this.dir, ".cezane/backup"), { recursive: true });
+    renameSync(file, join(this.dir, ".cezane/backup/versions.json"));
+    for (const d of [".cezane/versions", ".cezane/renders"]) rmSync(join(this.dir, d), { recursive: true, force: true });
+    console.log(`[migration] ${this.dir}: ${versions.length} version(s) removed (no versions since 2026-11-30)`);
   }
 
   path = (...p: string[]) => join(this.dir, ...p);
@@ -176,8 +240,14 @@ export class ProjectStore {
   saveComments() {
     writeJson(this.path("comments.json"), this.comments);
   }
-  saveVersions() {
-    writeJson(this.path("versions.json"), this.versions);
+  saveExports() {
+    writeJson(this.path(EXPORTS), this.exports);
+  }
+  saveConversations() {
+    writeJson(this.path(CONVERSATIONS), this.conversations);
+  }
+  saveSessions() {
+    writeJson(this.path(SESSIONS), this.sessions);
   }
 
   // ───── reels ─────
@@ -194,7 +264,7 @@ export class ProjectStore {
     return r;
   }
 
-  /** The reel a version or comment belongs to (an unknown montage id falls back to the first reel). */
+  /** The reel a comment or an export belongs to (an unknown montage id falls back to the first reel). */
   reelOf(montageId: string | undefined): string {
     return this.project.montages.some((m) => m.id === montageId) ? montageId! : this.project.montages[0]!.id;
   }
@@ -229,21 +299,9 @@ export class ProjectStore {
     return r;
   }
 
-  /** The versions of a reel (the selected one by default). */
-  reelVersions(id = this.activeId): Version[] {
-    return this.versions.filter((v) => this.reelOf(v.montageId) === id);
-  }
-
   /** The comments shown with a reel: its own, plus the canvas comments (the canvas is project-wide). */
   reelComments(id = this.activeId): Comment[] {
     return this.comments.filter((c) => c.anchor.kind === "canvas" || this.reelOf(c.anchor.montageId) === id);
-  }
-
-  /** Id and display number of the next version of a reel: ids stay unique in the project (v1, v2…), numbers count per reel. */
-  nextVersion(reelId = this.activeId): { id: string; n: number } {
-    const top = this.versions.reduce((m, v) => Math.max(m, Number(/^v(\d+)$/.exec(v.id)?.[1] ?? 0)), 0);
-    const n = this.reelVersions(reelId).reduce((m, v) => Math.max(m, v.n), 0) + 1;
-    return { id: `v${top + 1}`, n };
   }
 
   // ───── the selected reel (the montage API every route and tool used before reels) ─────
@@ -265,20 +323,6 @@ export class ProjectStore {
   }
   undo(): boolean {
     return this.reel().undo();
-  }
-
-  /** Restores a version's montage as a new revision of its own reel. */
-  restoreVersion(id: string): boolean {
-    const v = this.versions.find((x) => x.id === id);
-    if (!v) return false;
-    const m = MontageSchema.parse(JSON.parse(readFileSync(this.path(v.montageFile), "utf8")));
-    this.reel(this.reelOf(v.montageId)).commit(m, "user", [`restored ${v.id}`]);
-    return true;
-  }
-
-  versionMontage(id: string): Montage | undefined {
-    const v = this.versions.find((x) => x.id === id);
-    return v ? MontageSchema.parse(JSON.parse(readFileSync(this.path(v.montageFile), "utf8"))) : undefined;
   }
 
   // ───── assets ─────
@@ -354,12 +398,22 @@ export class ProjectStore {
   private cachedJson<T>(a: Asset | undefined, file: string | undefined): T | undefined {
     const p = a && this.cachePath(a, file);
     if (!p || !existsSync(p)) return undefined;
-    if (!this.memo.has(p)) this.memo.set(p, JSON.parse(readFileSync(p, "utf8")));
-    return this.memo.get(p) as T;
+    // analysis.json is written twice during an import (silences first, then the scene changes).
+    const key = `${p}@${statSync(p).mtimeMs}`;
+    if (!this.memo.has(key)) this.memo.set(key, JSON.parse(readFileSync(p, "utf8")));
+    return this.memo.get(key) as T;
   }
+  /** The transcript of a rush, with the words corrected in this project (`wordFixes`). */
   transcript = (assetId: string) => {
     const a = this.asset(assetId);
-    return this.cachedJson<Transcript>(a, a?.derived.transcript);
+    const t = this.cachedJson<Transcript>(a, a?.derived.transcript);
+    if (!t || !a?.wordFixes?.length) return t;
+    const key = JSON.stringify(a.wordFixes);
+    const m = this.fixedMemo.get(assetId);
+    if (m && m.base === t && m.key === key) return m.t;
+    const fixed = applyWordFixes(t, a.wordFixes);
+    this.fixedMemo.set(assetId, { base: t, key, t: fixed });
+    return fixed;
   };
   analysis = (assetId: string) => {
     const a = this.asset(assetId);

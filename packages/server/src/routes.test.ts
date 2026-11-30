@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FilesListing, ProjectSummary, SchedulerState, ServerState } from "@cezane/core";
-import { tempDir } from "../test/helpers";
+import { tempDir, StillWorker } from "../test/helpers";
 import { Cezane } from "./app";
 import { startHttp } from "./http";
 import { Hub } from "./hub";
@@ -22,7 +22,7 @@ const graphic = { op: "add_clip", track: "t_gfx", clip: { type: "graphic", compo
 
 beforeAll(() => {
   Cezane.revealCommand = ["true"]; // never open the Finder from a test
-  hub = new Hub({ port, home: join(t.dir, "Cezane"), demos: false, watch: false });
+  hub = new Hub({ port, home: join(t.dir, "Cezane"), demos: false, watch: false, worker: new StillWorker() });
   hub.setDefault(join(t.dir, "Défaut"), { name: "Projet par défaut" });
   server = startHttp(hub, port);
 });

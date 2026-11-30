@@ -11,9 +11,9 @@ Mon projet/
   Rushes/          vidéos, sons et images importés, sous leur nom d'origine (« plage 2.mov » en cas de doublon)
   Générés/         images et vidéos générées : slug du prompt + compteur (« fond-studio-01.png »)
   Captures/        captures du simulateur iOS et du web (« dax-today.mp4 », « rewind-codes-01.png »)
-  Exports/         chaque rendu terminé : « <slug du reel>-v3.mp4 » (lien physique, aucun octet en plus)
+  Exports/         l'export de chaque reel : « <slug du reel>.mp4 », écrasé à chaque export
   cezane.json      index : réglages, assets (chemins relatifs), liste des montages et canvas
-  montages/  canvases/  comments.json  versions.json  graphics/  luts/
+  montages/  canvases/  comments.json  graphics/  luts/
   .cezane/         interne : historique, rendus, segments, sauvegardes, layout.json, trash.json
 ```
 
@@ -21,8 +21,8 @@ Mon projet/
 - Les ids d'assets ne changent jamais. `asset.file` est un chemin relatif au projet, en NFC.
 - Slug d'un reel : le nom du montage, ou le nom du projet quand le montage s'appelle « Montage »
   (`dax-explication-v4.mp4`).
-- Les fichiers internes (`.cezane/renders/vN.mp4`) restent la référence des versions : supprimer
-  un export dans le Finder ne casse rien. `POST …/versions/:id/export` le recrée.
+- Supprimer un export dans le Finder ne casse rien : « Exporter » le refait, en ne re-rendant que
+  les segments absents du cache.
 
 ## Le registre
 
@@ -50,15 +50,14 @@ Toutes en JSON, types dans `packages/core/src/api.ts`.
 | `POST /api/projects/open {path, init?}` | ouvre un dossier existant (`init` crée cezane.json s'il manque) |
 | `DELETE /api/projects/:id` | oublie le projet |
 | `GET /api/jobs` | `SchedulerState` : limites et jobs de tous les projets |
-| `/api/p/:id/<route>` | toutes les routes de projet : `state`, `events`, `edit`, `undo`, `import`, `upload`, `render`, `versions/…`, `comments/…`, `claude/…`, `canvas…`, `generate`, `transcript`, `waveform`… |
+| `/api/p/:id/<route>` | toutes les routes de projet : `state`, `events`, `edit`, `undo`, `import`, `upload`, `render` (export), `export/…`, `comments/…`, `claude/…`, `canvas…`, `generate`, `transcript`, `waveform`… |
 | `GET /api/p/:id/reels` | `ReelSummary[]` : les reels du projet (`active` = le reel sélectionné) |
 | `POST /api/p/:id/reels {name, select?}` | crée un reel vide au format du reel sélectionné, et le sélectionne (sauf `select: false`) |
 | `POST /api/p/:id/reels/:reel/select` | sélectionne un reel → `ServerState` |
 | `PATCH /api/p/:id/reels/:reel {name}` | renomme un reel |
 | `GET /api/p/:id/files` | `FilesListing` : l'arbre des quatre dossiers, chaque fichier avec ses métadonnées |
-| `POST /api/p/:id/reveal {path \| assetId \| versionId}` | `open -R` : montre le fichier dans le Finder (rien = le dossier du projet) |
+| `POST /api/p/:id/reveal {path \| assetId \| reelId}` | `open -R` : montre le fichier dans le Finder (rien = le dossier du projet) |
 | `POST /api/p/:id/capture {target, mode, url…}` | capture → Captures/, renvoie le job |
-| `POST /api/p/:id/versions/:v/export` | relie de nouveau un rendu dans Exports/ |
 | `POST /api/p/:id/mcp` | le serveur MCP du projet (Claude) |
 | `GET /files/p/:id/<chemin>` | fichiers du projet (Range) ; `/files/cache/<hash>/…` reste commun |
 
@@ -66,7 +65,7 @@ Chaque route de projet existe aussi sans `/p/:id` pour le projet par défaut.
 
 Pour la vue « Médias » : `ProjectFile` donne type, durée, dimensions, taille, dates, `thumbUrl` /
 `posterUrl`, l'asset lié et son statut, la provenance (prompt, modèle, coût et références
-pour un généré ; source et cible pour une capture ; version pour un export), les montages qui
+pour un généré ; source et cible pour une capture ; reel pour un export), les montages qui
 l'utilisent, et `duplicateOf` pour un doublon non importé. `missing` liste les assets utilisés dont
 le fichier a disparu. L'événement SSE `{type: "files"}` dit quand recharger la liste.
 
@@ -74,15 +73,14 @@ le fichier a disparu. L'événement SSE `{type: "files"}` dit quand recharger la
 
 Un projet contient un ou plusieurs reels (montages). Un seul est **sélectionné** par projet
 (`.cezane/active-reel.json`, le premier par défaut) : `state`, `events`, `edit`, `undo`, `render`,
-`versions`, `comments`, Claude et le MCP agissent sur lui, y compris par les routes sans projet.
+`comments`, Claude et le MCP agissent sur lui, y compris par les routes sans projet.
 
-- `ServerState.montage`, `revision`, `versions` et `comments` sont ceux du reel sélectionné (plus les
+- `ServerState.montage`, `revision` et `comments` sont ceux du reel sélectionné (plus les
   commentaires du canvas, commun au projet) ; `ServerState.reels` les liste tous.
 - Historique par reel : le premier montage garde `.cezane/history/` (comme avant), les autres
   `.cezane/history/<montageId>/`. Les numéros de révision comptent par reel.
-- Versions : l'id reste unique dans le projet (`v7`, fichiers `.cezane/renders/v7.mp4`), le numéro
-  affiché `n` compte par reel (V1, V2…), et l'export suit : `<slug du reel>-v1.mp4`. Les commentaires
-  sont numérotés par reel (#1, #2…).
+- Export : un fichier par reel, `Exports/<slug du reel>.mp4`, écrasé à chaque export. Les
+  commentaires sont numérotés par reel (#1, #2…).
 - Une session Claude reste sur le reel où elle a commencé : son URL MCP porte `?reel=<id>`
   (`ClaudeStatus.montageId`). L'utilisateur peut changer de reel pendant qu'elle travaille.
 - Renommer ne crée pas de révision (le nom survit à un undo). Un nouveau reel reprend le format,
@@ -102,8 +100,8 @@ Un projet contient un ou plusieurs reels (montages). Un seul est **sélectionné
   un champ de chemin dans un navigateur. Un dossier sans cezane.json devient un projet après
   confirmation (`init: true`).
 - Atelier : reels groupés En cours / Prêts. Pastilles : Claude monte (Claude sur ce reel, avec la
-  progression de son rendu ou de son job), Rendu, Échec, Rushes (jamais rendu), À relire (commentaires
-  ouverts ou corrigés à valider), Prêt. « Publiés » n'existe pas : le serveur ne le sait pas.
+  progression de son rendu ou de son job), Rendu, Échec, Rushes (jamais rendu), À envoyer (des
+  commentaires pour Claude), Prêt. « Publiés » n'existe pas : le serveur ne le sait pas.
 
 ## Le watcher
 

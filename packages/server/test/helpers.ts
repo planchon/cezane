@@ -1,7 +1,7 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ffmpeg } from "@cezane/engine";
+import { ffmpeg, RenderWorker } from "@cezane/engine";
 
 /** A temporary folder removed by `cleanup()`. */
 export function tempDir(prefix = "cezane-test-") {
@@ -24,4 +24,17 @@ export async function until<T>(pred: () => T | undefined | false | Promise<T | u
     if (Date.now() - t0 > ms) throw new Error(`timeout waiting for ${label}`);
     await Bun.sleep(50);
   }
+}
+
+/**
+ * A render worker that never starts Remotion: stills (comment snapshots, look) are empty files.
+ * The tests about routes and reels do not need real images.
+ */
+export class StillWorker extends RenderWorker {
+  override async request(cmd: string, args: unknown): Promise<unknown> {
+    const out = (args as { out?: string }).out;
+    if (out && (cmd === "still" || cmd === "look")) writeFileSync(out, "");
+    return null;
+  }
+  override async stop() {}
 }

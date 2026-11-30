@@ -61,8 +61,9 @@ describe("global scheduler", () => {
     let p1Changes = 0;
     s.listen("p1", () => p1Changes++);
     const g = gate();
-    const first = s.add("p1", "cutout", "a", () => g.p);
-    const second = s.add("p2", "cutout", "b", async () => ({ assetId: "x" }));
+    // Captures run one at a time: the second one waits behind the first.
+    const first = s.add("p1", "capture", "a", () => g.p);
+    const second = s.add("p2", "capture", "b", async () => ({ assetId: "x" }));
     expect(s.jobs("p1").length).toBe(1);
     s.cancel(s.jobs("p2")[0]!.id);
     expect((await second).error).toBe("cancelled");

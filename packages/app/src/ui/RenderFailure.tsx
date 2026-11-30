@@ -1,35 +1,35 @@
-import type { Montage, RenderFailure, Version } from "@cezane/core";
+import type { ExportRecord, Montage, RenderFailure } from "@cezane/core";
 import { CircleAlert, CirclePause, Clapperboard, Copy, FileX2, FolderSearch, Loader2, RotateCcw, Scissors, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isMock, post, scopedPath } from "../api";
 import { useApp } from "../store";
-import { renderVersion } from "./actions";
+import { exportReel } from "./actions";
 import { askConfirm } from "./Dialog";
 import { attempt, toast } from "./toast";
 import "./failure.css";
 
 /**
- * A failed render: what went wrong (classified by the server, see RenderFailure) and the action that
+ * A failed export: what went wrong (classified by the server, see RenderFailure) and the action that
  * fixes it. Nothing starts on its own: the user clicks.
  *   missing     → Relier le fichier (Médias, on its folder) · Retirer le plan
- *   interrupted → Relancer le rendu
- *   technical   → Réparer avec Claude (· Relancer le rendu when it looks transient)
- *   always      → Voir le détail (error + end of the render log, copy)
+ *   interrupted → Relancer l'export
+ *   technical   → Réparer avec Claude (· Relancer l'export when it looks transient)
+ *   always      → Voir le détail (error + end of the export log, copy)
  */
 
 const baseName = (p: string) => p.split("/").at(-1) ?? p;
 const dirOf = (p: string) => p.split("/").slice(0, -1).join("/");
 const plural = (n: number, one: string, many: string) => (n > 1 ? many : one);
 
-/** The failure of a version (versions failed before failures were classified only have `error`). */
-export function failureOf(v: Version): RenderFailure {
-  return v.failure ?? { kind: v.error === "interrupted" ? "interrupted" : "technical", message: v.error ?? "Le rendu a échoué." };
+/** The failure of an export (an export without a classified failure only has `error`). */
+export function failureOf(v: ExportRecord): RenderFailure {
+  return v.failure ?? { kind: v.error === "interrupted" ? "interrupted" : "technical", message: v.error ?? "L'export a échoué." };
 }
 
-/** "fichier introuvable", "rendu interrompu", "échec du rendu": the version menus. */
-export function failureLabel(v: Version): string {
+/** "fichier introuvable", "export interrompu", "échec de l'export". */
+export function failureLabel(v: ExportRecord): string {
   const k = failureOf(v).kind;
-  return k === "missing" ? "fichier introuvable" : k === "interrupted" ? "rendu interrompu" : "échec du rendu";
+  return k === "missing" ? "fichier introuvable" : k === "interrupted" ? "export interrompu" : "échec de l'export";
 }
 
 /** Clips of the montage that use an asset (media clips, graphics taking it in their props). */
@@ -43,14 +43,14 @@ function clipsUsing(m: Montage | undefined, assetIds: string[]): number {
 
 type Step = "retry" | "render" | "relink" | "remove" | "repair";
 
-/** The failure card: in the Export status section (`panel`) or on the empty Timeline stage (`stage`). */
-export function FailureCard({ version: v, variant = "panel", kicker = variant === "stage" }: { version: Version; variant?: "panel" | "stage"; kicker?: boolean }) {
+/** The failure card of a reel's export, in the Export view and the right panel. */
+export function FailureCard({ record: v, variant = "panel", kicker = variant === "stage" }: { record: ExportRecord; variant?: "panel" | "stage"; kicker?: boolean }) {
   const { state, setUi } = useApp();
   const [busy, setBusy] = useState<Step>();
   const [detail, setDetail] = useState(false);
   const f = failureOf(v);
   const claude = state?.claude;
-  const repairing = Boolean(claude?.running && claude.repairing === v.id);
+  const repairing = Boolean(claude?.running && claude.repairing === v.montageId);
   const claudeBusy = Boolean(claude?.running && !repairing);
 
   // Missing files: which are still gone, and whether the montage still uses them.
@@ -68,15 +68,11 @@ export function FailureCard({ version: v, variant = "panel", kicker = variant ==
     await fn();
     setBusy(undefined);
   };
-  const retry = () => run("retry", () => attempt(() => post(`/api/versions/${v.id}/retry`), `Rendu de V${v.n} relancé`));
-  const renderNew = () =>
-    run("render", async () => {
-      await renderVersion();
-      setUi({ versionId: undefined });
-    });
+  const retry = () => run("retry", () => exportReel());
+  const renderNew = retry;
   const repair = () =>
     run("repair", async () => {
-      const ok = await attempt(() => post(`/api/versions/${v.id}/repair`));
+      const ok = await attempt(() => post(`/api/export/repair`));
       if (ok) setUi({ panel: "claude" });
     });
   const relink = () => setUi({ view: "medias", reveal: gone[0]?.id });
@@ -89,7 +85,7 @@ export function FailureCard({ version: v, variant = "panel", kicker = variant ==
         confirm: "Retirer",
       });
       if (!yes) return;
-      const r = await attempt(() => post<{ removed: number }>(`/api/versions/${v.id}/remove-clips`, { assetIds: goneIds }));
+      const r = await attempt(() => post<{ removed: number }>(`/api/export/remove-clips`, { assetIds: goneIds }));
       if (r) toast(`${r.removed} ${plural(r.removed, "plan retiré", "plans retirés")} du montage`);
     });
 
@@ -107,8 +103,8 @@ export function FailureCard({ version: v, variant = "panel", kicker = variant ==
 
   if (repairing) {
     icon = <Loader2 size={16} className="spin cl" />;
-    title = `Claude répare V${v.n}`;
-    text = "Il cherche la cause dans le montage et la corrige. Le rendu repart dès qu'il a fini.";
+    title = "Claude répare l'export";
+    text = "Il cherche la cause dans le montage et la corrige. L'export repart dès qu'il a fini.";
     actions = (
       <button className="btn" onClick={() => setUi({ view: "timeline", panel: "claude" })}>
         <Sparkles size={16} />
@@ -118,19 +114,19 @@ export function FailureCard({ version: v, variant = "panel", kicker = variant ==
   } else if (f.kind === "missing" && files.length && !gone.length) {
     icon = <RotateCcw size={16} className="ok" />;
     title = plural(files.length, "Fichier retrouvé", "Fichiers retrouvés");
-    text = `Tout est de nouveau là : relance le rendu de V${v.n}.`;
-    actions = btn("retry", "Relancer le rendu", retry, "pri");
+    text = "Tout est de nouveau là : relance l'export.";
+    actions = btn("retry", "Relancer l'export", retry, "pri");
   } else if (f.kind === "missing" && gone.length && !used) {
     icon = <Scissors size={16} className="c3" />;
     title = plural(gone.length, "Plan retiré", "Plans retirés");
-    text = `Le montage n'utilise plus ${plural(gone.length, "ce fichier", "ces fichiers")}. Rends une nouvelle version.`;
-    actions = btn("render", "Rendre le montage", renderNew, "pri", Clapperboard);
+    text = `Le montage n'utilise plus ${plural(gone.length, "ce fichier", "ces fichiers")}. Tu peux exporter de nouveau.`;
+    actions = btn("render", "Exporter", renderNew, "pri", Clapperboard);
   } else if (f.kind === "missing") {
     icon = <FileX2 size={16} className="err" />;
     title = plural(gone.length, "Fichier introuvable", "Fichiers introuvables");
     text = (
       <>
-        V{v.n} utilise {plural(gone.length, "un fichier supprimé ou déplacé", "des fichiers supprimés ou déplacés")} dans le Finder.
+        Le montage utilise {plural(gone.length, "un fichier supprimé ou déplacé", "des fichiers supprimés ou déplacés")} dans le Finder.
         <span className="fail-files">
           {gone.map((x) => (
             <span key={x.id} className="fail-file" title={`${x.dir}/${x.name}`}>
@@ -150,14 +146,14 @@ export function FailureCard({ version: v, variant = "panel", kicker = variant ==
     );
   } else if (f.kind === "interrupted") {
     icon = <CirclePause size={16} className="warn" />;
-    title = "Rendu interrompu";
-    text = `Cezane s'est fermé pendant le rendu de V${v.n}.`;
-    actions = btn("retry", "Relancer le rendu", retry, "pri");
+    title = "Export interrompu";
+    text = "Cezane s'est fermé pendant l'export.";
+    actions = btn("retry", "Relancer l'export", retry, "pri");
   } else {
     actions = (
       <>
-        {btn("repair", "Réparer avec Claude", repair, "cl", Sparkles, claudeBusy, claudeBusy ? "Claude travaille déjà : attends qu'il ait fini" : "Claude lit l'erreur, corrige le montage, puis relance le rendu")}
-        {f.transient && btn("retry", "Relancer le rendu", retry)}
+        {btn("repair", "Réparer avec Claude", repair, "cl", Sparkles, claudeBusy, claudeBusy ? "Claude travaille déjà : attends qu'il ait fini" : "Claude lit l'erreur, corrige le montage, puis relance l'export")}
+        {f.transient && btn("retry", "Relancer l'export", retry)}
       </>
     );
     text = (
@@ -170,7 +166,7 @@ export function FailureCard({ version: v, variant = "panel", kicker = variant ==
 
   return (
     <div className={`fail fail-${variant}`}>
-      {kicker && <div className="c2 fail-kicker">V{v.n} n'a pas pu être rendue</div>}
+      {kicker && <div className="c2 fail-kicker">L'export n'a pas pu se faire</div>}
       <div className="fail-head">
         {icon}
         <span className="s">{title}</span>
@@ -182,32 +178,32 @@ export function FailureCard({ version: v, variant = "panel", kicker = variant ==
           Voir le détail
         </button>
       </div>
-      {detail && <FailureDetail version={v} onClose={() => setDetail(false)} />}
+      {detail && <FailureDetail record={v} onClose={() => setDetail(false)} />}
     </div>
   );
 }
 
-/** "Voir le détail": the error and the end of the render log, with a copy button. */
-function FailureDetail({ version: v, onClose }: { version: Version; onClose: () => void }) {
+/** "Voir le détail": the error and the end of the export log, with a copy button. */
+function FailureDetail({ record: v, onClose }: { record: ExportRecord; onClose: () => void }) {
   const f = failureOf(v);
   const [log, setLog] = useState<string>();
   const pre = useRef<HTMLPreElement>(null);
   useEffect(() => {
     if (isMock) return setLog(f.logTail ?? "");
     let alive = true;
-    fetch(scopedPath(`/api/versions/${v.id}/log`))
+    fetch(scopedPath(`/api/export/log`))
       .then((r) => (r.ok ? r.text() : (f.logTail ?? "")))
       .catch(() => f.logTail ?? "")
       .then((t) => alive && setLog(t.trimEnd().split("\n").slice(-200).join("\n")));
     return () => {
       alive = false;
     };
-  }, [v.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [v.montageId, v.createdAt]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (pre.current) pre.current.scrollTop = pre.current.scrollHeight;
   }, [log]);
   const copy = async () => {
-    const text = `Cezane · V${v.n} (${v.id}) · ${failureLabel(v)}\n${f.message}\n\n${log ?? ""}`;
+    const text = `Cezane · export (révision ${v.revision}) · ${failureLabel(v)}\n${f.message}\n\n${log ?? ""}`;
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -222,12 +218,12 @@ function FailureDetail({ version: v, onClose }: { version: Version; onClose: () 
   };
   return (
     <div className="dlg-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dlg pop fail-dlg" role="dialog" aria-modal="true" aria-label={`Détail de l'échec de V${v.n}`} onKeyDown={(e) => e.key === "Escape" && onClose()}>
-        <div className="t13 s">Échec du rendu · V{v.n}</div>
+      <div className="dlg pop fail-dlg" role="dialog" aria-modal="true" aria-label="Détail de l'échec de l'export" onKeyDown={(e) => e.key === "Escape" && onClose()}>
+        <div className="t13 s">Échec de l'export</div>
         <div className="fail-msg">{f.message}</div>
-        <div className="c2">Fin du journal de rendu</div>
+        <div className="c2">Fin du journal d'export</div>
         <pre ref={pre} className="fail-log scroll">
-          {log === undefined ? "Chargement…" : log || "Pas de journal pour ce rendu."}
+          {log === undefined ? "Chargement…" : log || "Pas de journal pour cet export."}
         </pre>
         <div className="dlg-acts">
           <button className="btn" onClick={() => void copy()}>
@@ -243,24 +239,20 @@ function FailureDetail({ version: v, onClose }: { version: Version; onClose: () 
   );
 }
 
-/** A toast when a render of the open reel just failed, with "Voir" (shows that version and its card). */
+/** A toast when the export of the open reel just failed, with "Voir" (the Export view and its card). */
 export function FailureToasts() {
-  const { state, ui, setUi } = useApp();
-  const seen = useRef(new Map<string, Version["status"]>());
-  const loaded = useRef(new Set<string>()); // reels whose versions were seen once (no toast for old failures)
+  const { state, setUi } = useApp();
+  const seen = useRef(new Map<string, string>());
   useEffect(() => {
     if (!state) return;
     const reel = `${state.projectId}/${state.montage.id}`;
-    const first = !loaded.current.has(reel);
-    loaded.current.add(reel);
-    for (const v of state.versions) {
-      const key = `${state.projectId}/${v.id}`;
-      const before = seen.current.get(key);
-      seen.current.set(key, v.status);
-      // Failed while we watched it render, or failed at once (a missing file stops it before it shows as rendering).
-      if (v.status !== "error" || first || before === "error") continue;
-      toast(`V${v.n} : ${failureLabel(v)}`, { label: "Voir", run: () => setUi({ versionId: v.id, view: ui.view === "medias" || ui.view === "canvas" ? "timeline" : ui.view }) });
-    }
-  }, [state, ui.view, setUi]);
+    const e = state.export;
+    const now = e ? `${e.createdAt}:${e.status}` : "";
+    const before = seen.current.get(reel);
+    seen.current.set(reel, now);
+    // Failed while we watched it (the first state of a reel only remembers where it stands).
+    if (before === undefined || before === now || e?.status !== "error") return;
+    toast(`Export : ${failureLabel(e)}`, { label: "Voir", run: () => setUi({ view: "export" }) });
+  }, [state, setUi]);
   return null;
 }

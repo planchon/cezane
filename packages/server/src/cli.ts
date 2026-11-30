@@ -104,7 +104,7 @@ const usage = `cezane — montage piloté par Claude
   cezane import <files…> [--capture ios|web --target T]   (with a running server)
   cezane tool <name> '<json args>' [--out f]  call an MCP tool like Claude does
   cezane edit '<json ops>' [--reason r]
-  cezane render [summary]                     render a version and wait
+  cezane export                               export the montage into Exports/ and wait (render: same)
   cezane send [commentIds…]                   send draft comments to Claude and follow it
   cezane agent "<instruction>"                run Claude on the project and follow it
   cezane state`;
@@ -155,13 +155,14 @@ switch (cmd) {
     console.log(`rev ${r.revision}: ${r.summary.join("; ")}`);
     break;
   }
+  case "export":
   case "render": {
-    const v = await api<{ id: string }>(p("/api/render"), { summary: args.join(" ") || undefined });
-    const s = await waitFor((s) => s.versions.find((x) => x.id === v.id)?.status !== "rendering");
-    const done = s.versions.find((x) => x.id === v.id)!;
-    if (done.status === "ready") console.log(`${done.id} ready in ${done.renderSeconds}s: ${resolve(s.dir, done.file!)} changed=${JSON.stringify(done.changed)}`);
+    await api(p("/api/export"), {});
+    const s = await waitFor((s) => s.export?.status !== "rendering");
+    const done = s.export!;
+    if (done.status === "ready") console.log(`exported in ${done.renderSeconds}s: ${resolve(s.dir, done.file!)}`);
     else {
-      console.log(`${done.id} failed: ${done.error}`);
+      console.log(`export failed: ${done.error}`);
       process.exitCode = 1;
     }
     break;
@@ -183,7 +184,7 @@ switch (cmd) {
       project: s.project.name,
       revision: s.revision,
       assets: s.project.assets.map((a) => `${a.id} ${a.kind} ${a.status} ${a.name}`),
-      versions: s.versions.map((v) => `${v.id}:${v.status}`),
+      export: s.export ? `${s.export.status} rev ${s.export.revision}` : "none",
       comments: s.comments.map((c) => `#${c.n} ${c.status}`),
       jobs: s.jobs.filter((j) => j.status !== "done").map((j) => `${j.label} ${j.status} ${Math.round(j.progress * 100)}% ${j.error ?? ""}`),
     };

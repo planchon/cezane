@@ -1,9 +1,10 @@
-import { type Comment, type Montage, resolveAnchor, type Version } from "@cezane/core";
-import { Minus, Pause, Play, Plus, SkipBack, SkipForward } from "lucide-react";
+import { type Comment, type FrameRange, type Montage, resolveAnchor } from "@cezane/core";
+import { Minus, Pause, Play, Plus, SkipBack, SkipForward, Undo2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { assetThumb } from "../api";
 import { playhead, useApp, useFrame, usePlaying } from "../store";
 import { clock, clockShort, timecode } from "../ui/format";
+import { undoSession } from "../ui/actions";
 import { claudeMade, clipIcon, clipLabel, commentAvatar, trackIcon } from "./clips";
 
 const NAME_W = 120; // track names column
@@ -12,19 +13,23 @@ const MAX_ZOOM = 40;
 
 type Props = {
   montage?: Montage;
-  version?: Version;
+  /** What the last Claude session changed (highlighted; "Annuler la session" goes back before it). */
+  changes?: FrameRange[];
+  /** Clips whose sources are being prepared (cutout, voice): marked on their lane. */
+  preparing?: string[];
   onRangeComment: (start: number, end: number) => void;
 };
 
 /** Docked timeline under the canvas: transport and zoom on top, then the ruler and one lane per track. */
-export function Timeline({ montage, version, onRangeComment }: Props) {
+export function Timeline({ montage, changes, preparing, onRangeComment }: Props) {
   const { state, ui, setUi } = useApp();
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
   const [zoom, setZoom] = useState(1);
   const [draft, setDraft] = useState<{ a: number; b: number }>();
-  const fps = version?.fps ?? montage?.settings.fps ?? 30;
-  const duration = Math.max(1, version?.durationFrames ?? montageEnd(montage) ?? 1);
+  const fps = montage?.settings.fps ?? 30;
+  const duration = Math.max(1, montageEnd(montage) ?? 1);
+  const busy = useMemo(() => new Set(preparing ?? []), [preparing]);
 
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -92,7 +97,8 @@ export function Timeline({ montage, version, onRangeComment }: Props) {
     const r = montage ? resolveAnchor(c.anchor, montage) : { frame: c.anchor.frame, status: "same" };
     return r.status === "removed" ? [] : [r.frame];
   });
-  const changed = version?.changed.length ?? 0;
+  const changed = changes?.length ?? 0;
+  const claudeRunning = Boolean(state?.claude.running);
   const at = (f: number) => GUTTER + f * ppf; // position inside the ruler / a lane
 
   return (
@@ -100,10 +106,18 @@ export function Timeline({ montage, version, onRangeComment }: Props) {
       <div className="tlh">
         <Transport fps={fps} duration={duration} />
         <div className="sp" />
-        {changed > 0 && (
-          <span className="bd c" style={{ marginRight: 8 }} title="Passages re-rendus depuis la version précédente">
-            {changed} passage{changed > 1 ? "s" : ""} modifié{changed > 1 ? "s" : ""}
-          </span>
+        {state?.session && (
+          <>
+            {changed > 0 && (
+              <span className="bd c" style={{ marginRight: 6 }} title="Passages que la dernière session de Claude a changés">
+                {changed} passage{changed > 1 ? "s" : ""} modifié{changed > 1 ? "s" : ""} par Claude
+              </span>
+            )}
+            <button className="btn" style={{ marginRight: 8 }} disabled={claudeRunning} onClick={() => void undoSession()} title="Revenir au montage d'avant la dernière session de Claude (⌘Z annule une seule modification)">
+              <Undo2 size={14} />
+              Annuler la session
+            </button>
+          </>
         )}
         <button className="ib" onClick={() => setZoom((z) => Math.max(1, z / 1.5))} title="Dézoomer">
           <Minus size={16} />
@@ -146,7 +160,7 @@ export function Timeline({ montage, version, onRangeComment }: Props) {
                   )}
                 </div>
               ))}
-              {version?.changed.map((r, i) => <div key={i} className="changed-bar" style={{ left: at(r.start), width: Math.max(2, (r.end - r.start) * ppf) }} />)}
+              {changes?.map((r, i) => <div key={i} className="changed-bar" style={{ left: at(r.start), width: Math.max(2, (r.end - r.start) * ppf) }} />)}
               {comments.map((c) => (
                 <CommentMark key={c.id} c={c} montage={montage} at={at} ppf={ppf} active={ui.commentId === c.id} onClick={() => setUi({ commentId: c.id, panel: "comments" })} />
               ))}
@@ -182,7 +196,7 @@ export function Timeline({ montage, version, onRangeComment }: Props) {
                     return (
                       <div
                         key={c.id}
-                        className={`clip ${kind} ${sel ? "on" : ""}`}
+                        className={`clip ${kind} ${sel ? "on" : ""} ${busy.has(c.id) ? "prep" : ""}`}
                         style={{ left: at(c.start), width: Math.max(3, c.duration * ppf - 2) }}
                         title={`${label}\n${timecode(c.start, fps)} → ${timecode(c.start + c.duration, fps)}`}
                         onPointerDown={(e) => e.stopPropagation()}
@@ -199,8 +213,8 @@ export function Timeline({ montage, version, onRangeComment }: Props) {
             );
           })}
           {!tracks.length && <div className="empty" style={{ paddingLeft: NAME_W + 16 }}>Le montage est vide.</div>}
-          {/* passages changed since the previous version */}
-          {version?.changed.map((r, i) => <div key={i} className="changed" style={{ left: x(r.start), width: Math.max(2, (r.end - r.start) * ppf) }} />)}
+          {/* passages the last Claude session changed */}
+          {changes?.map((r, i) => <div key={i} className="changed" style={{ left: x(r.start), width: Math.max(2, (r.end - r.start) * ppf) }} />)}
           <Playhead x={x} scroller={scroller} />
         </div>
       </div>
@@ -232,7 +246,7 @@ function CommentMark({ c, montage, at, ppf, active, onClick }: { c: Comment; mon
           playhead.seek(r.frame);
           onClick();
         }}
-        title={c.thread[0]?.text}
+        title={c.text}
       >
         <span className={`av ${av.cls}`}>{av.letter}</span>
       </button>

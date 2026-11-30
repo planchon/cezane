@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { basename, extname } from "node:path";
-import type { Asset, FilesListing, FolderNode, MediaFolderName, ProjectFile, Version } from "@cezane/core";
+import type { Asset, ExportRecord, FilesListing, FolderNode, MediaFolderName, ProjectFile } from "@cezane/core";
 import { ALL_FOLDERS, isIgnoredFile, kindOfFile, listFiles, nfc, sha256File, WATCHED_FOLDERS } from "@cezane/engine";
 import type { Cezane } from "./app";
 
@@ -177,7 +177,7 @@ export function projectFiles(app: Cezane): FilesListing {
   const cache = (a: Asset, f?: string) => (f ? `/files/cache/${encodeURIComponent(a.hash)}/${enc(f)}` : undefined);
   const byFile = new Map(s.project.assets.map((a) => [key(a.file), a]));
   const byId = new Map(s.project.assets.map((a) => [a.id, a]));
-  const byExport = new Map<string, Version>(s.versions.filter((v) => v.exportFile).map((v) => [key(v.exportFile!), v]));
+  const byExport = new Map<string, ExportRecord>(Object.values(s.exports).filter((v) => v.file).map((v) => [key(v.file!), v]));
   const usage = s.usage();
   const montageIds = new Set(s.project.montages.map((m) => m.id));
   const usedIn = (id: string) => usage.get(id)?.filter((x) => montageIds.has(x));
@@ -231,7 +231,7 @@ export function projectFiles(app: Cezane): FilesListing {
     } else {
       const v = byExport.get(key(rel));
       if (v) {
-        out.version = { id: v.id, n: v.n, montageId: v.montageId, summary: v.summary };
+        out.export = { montageId: v.montageId, name: s.project.montages.find((m) => m.id === v.montageId)?.name ?? "Montage" };
         out.duration = v.durationFrames / v.fps;
         if (v.poster) out.thumbUrl = out.posterUrl = base + enc(v.poster);
       } else if (out.kind === "image") out.thumbUrl = out.url;

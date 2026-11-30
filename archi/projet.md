@@ -7,17 +7,17 @@ mon-projet/
   Rushes/              rushes importés, sous leur nom d'origine
   Générés/             générations IA (« fond-studio-01.png »)
   Captures/            captures simulateur et web
-  Exports/             rendus (« mon-reel-v3.mp4 »)
+  Exports/             exports, un par reel, écrasé à chaque export (« mon-reel.mp4 »)
+  Mémoire.md           ce que Claude retient sur ce projet (je peux le modifier)
   cezane.json          index du projet : réglages, assets, liste des documents
   montages/<id>.json   timeline d'un montage
   canvases/<id>.json   contenu d'un canvas
-  comments.json        tous les commentaires du projet
-  versions.json        versions du montage (métadonnées)
+  comments.json        tous les commentaires du projet, traités compris (Claude les garde)
   graphics/            composants Remotion écrits pour ce projet
   .cezane/
     history/           une copie par révision + journal (qui a changé quoi)
-    segments/          segments vidéo rendus (cache)
-    renders/           rendu de chaque version
+    conversations.json la conversation de Claude de chaque reel
+    segments/          segments de l'export (cache)
     comments/          captures prises au moment des commentaires
 ```
 
@@ -54,7 +54,7 @@ Ses dérivés (version normalisée, transcript, voix nettoyée, détourage…) s
 
 Toutes les modifications passent par les opérations de `core` (ajouter, déplacer, couper,
 scinder, supprimer en refermant le trou, modifier des props…). Chaque lot d'opérations est
-validé puis enregistré comme une révision ([versions-commentaires.md](versions-commentaires.md)).
+validé puis enregistré comme une révision ([commentaires.md](commentaires.md)).
 
 ### Le détourage (texte, images ou vidéos derrière moi)
 

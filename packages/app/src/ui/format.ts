@@ -24,26 +24,13 @@ export const clockShort = (frame: number, fps: number) => {
 };
 
 export const statusLabel: Record<CommentStatus, string> = {
-  draft: "Brouillon",
-  sent: "Envoyé",
-  in_progress: "En cours",
-  fixed: "Corrigé",
-  validated: "Validé",
-  reopened: "Rouvert",
-};
-
-/** Badge tone (.bd modifier) of each comment status. */
-export const statusChip: Record<CommentStatus, string> = {
-  draft: "",
-  sent: "c",
-  in_progress: "c",
-  fixed: "g",
-  validated: "",
-  reopened: "o",
+  draft: "À envoyer",
+  sent: "Chez Claude",
+  done: "Traité",
 };
 
 /** Comments that the next "Envoyer à Claude" sends. */
-export const pendingForClaude = (cs: Comment[]) => cs.filter((c) => c.status === "draft" || c.status === "reopened");
+export const pendingForClaude = (cs: Comment[]) => cs.filter((c) => c.status === "draft");
 
 export const relTime = (iso: string) => {
   const d = (Date.now() - new Date(iso).getTime()) / 1000;

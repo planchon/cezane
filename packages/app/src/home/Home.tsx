@@ -21,9 +21,10 @@ function stageOf(project: ProjectSummary, reel: ReelSummary, jobs: Job[]): Pick<
   if (reel.claude) return { stage: "claude", job: render ?? mine.find((j) => j.status === "running" && !j.montageId) };
   if (render || (reel.status === "rendering" && project.loaded)) return { stage: "render", job: render };
   if (reel.status === "error") return { stage: "error" };
-  if (reel.status === "draft") return { stage: "rushes" };
+  // Never exported: rushes only while the montage is empty (a montage is watched live, not exported).
+  if (reel.status === "draft" && !((reel.rushes?.aroll ?? 0) + (reel.rushes?.broll ?? 0))) return { stage: "rushes" };
   const c = reel.comments;
-  if (c && c.open + c.toReview > 0) return { stage: "review" };
+  if (c && c.open > 0) return { stage: "review" };
   return { stage: "ready" };
 }
 
@@ -58,7 +59,7 @@ export function Home() {
   const review = cards.filter((c) => c.stage === "review").length;
   const sentence = [
     claude ? `Claude monte ${plural(claude, "reel")}.` : "",
-    review ? `${review} ${review > 1 ? "attendent" : "attend"} ta relecture.` : "",
+    review ? `${review} ${review > 1 ? "ont" : "a"} des commentaires à envoyer.` : "",
   ].filter(Boolean);
   const visible = (list ?? []).filter((p) => !p.missing);
   const open = (c: Card) => void projects.open(c.project.id, { reel: c.reel.id, view: "timeline" });
@@ -200,9 +201,9 @@ function Group({ title, cards, focus, onOpen }: { title: string; cards: Card[]; 
 function ReelCard({ card, showProject, onOpen }: { card: Card; showProject: boolean; onOpen: () => void }) {
   const { project, reel, stage, job } = card;
   const title = reelTitle(reel, project);
-  const v = reel.lastVersion;
+  const v = reel.lastExport;
   const frames = reel.frames ?? (reel.thumbUrl ? [reel.thumbUrl] : []);
-  const k = (reel.comments?.open ?? 0) + (reel.comments?.toReview ?? 0);
+  const k = reel.comments?.open ?? 0;
   const where = showProject && title !== project.name ? `${project.name} · ` : "";
   let chip: [string, string];
   let detail: ReactNode = null;
@@ -224,12 +225,12 @@ function ReelCard({ card, showProject, onOpen }: { card: Card; showProject: bool
       detail = bar(true);
       break;
     case "render":
-      chip = ["", "Rendu"];
+      chip = ["", "Export"];
       detail = bar(false);
       break;
     case "error":
       chip = ["r", "Échec"];
-      detail = <span className="c2 ell">{`${where}V${v?.n ?? "?"} · rendu en échec`}</span>;
+      detail = <span className="c2 ell">{`${where}export en échec`}</span>;
       break;
     case "rushes": {
       const r = reel.rushes;
@@ -239,12 +240,12 @@ function ReelCard({ card, showProject, onOpen }: { card: Card; showProject: bool
       break;
     }
     case "review":
-      chip = ["b", "À relire"];
-      detail = <span className="c2 ell">{`${where}V${v?.n} · ${plural(k, "commentaire")}`}</span>;
+      chip = ["b", "À envoyer"];
+      detail = <span className="c2 ell">{`${where}${plural(k, "commentaire")} pour Claude`}</span>;
       break;
     default:
       chip = ["g", "Prêt"];
-      detail = <span className="c2 ell">{`${where}V${v?.n}${v ? ` · ${clock(v.durationSeconds)}` : ""}`}</span>;
+      detail = <span className="c2 ell">{`${where}${v?.status === "ready" ? `${v.upToDate ? "exporté" : "modifié depuis l'export"} · ${clock(v.durationSeconds)}` : "pas encore exporté"}`}</span>;
   }
   return (
     <button className={`hm-card ${reel.active ? "active" : ""}`} onClick={onOpen} title={`${project.name} · ${reel.name}\nOuvrir dans un onglet`}>

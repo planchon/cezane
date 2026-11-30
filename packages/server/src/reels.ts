@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { Asset, Comment, Montage, Project, ReelSummary, Version } from "@cezane/core";
+import type { Asset, Comment, ExportRecord, Montage, Project, ReelSummary } from "@cezane/core";
 
 const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/");
 
@@ -30,7 +30,8 @@ export function readMontage(dir: string, id: string): Montage | undefined {
   return montage;
 }
 
-const OPEN = new Set<Comment["status"]>(["draft", "sent", "in_progress", "reopened"]);
+// Comments to send or with Claude (in_progress and reopened: a project not opened since 2026-11-30).
+const OPEN = new Set<string>(["draft", "sent", "in_progress", "reopened"]);
 
 /** Asset ids mentioned in graphic props (a screenshot showcase, a picture-in-picture…). */
 function assetIdsIn(v: unknown, assets: Map<string, Asset>, out: string[] = []): string[] {
@@ -48,16 +49,17 @@ function spread<T>(xs: T[], n: number): T[] {
 }
 
 /**
- * The reels of a project for the home tab, the tabs and the reel menu: status from the latest
- * version, comment counts, three stills, the rushes on the main and B-roll tracks.
+ * The reels of a project for the home tab, the tabs and the reel menu: status from the export,
+ * comment counts, three stills, the rushes on the main and B-roll tracks.
  */
 export function reelSummaries(o: {
   projectId: string;
   dir: string;
   project: Partial<Project>;
-  versions: Version[];
+  exports: Record<string, ExportRecord>;
   comments: Comment[];
   montage: (id: string) => Montage | undefined;
+  revision?: (id: string) => number | undefined; // current revision of a reel (to tell an export that is up to date)
   activeId?: string;
   claudeOn?: string; // montage id Claude is working on
 }): ReelSummary[] {
@@ -67,10 +69,9 @@ export function reelSummaries(o: {
   const assets = new Map((o.project.assets ?? []).map((a) => [a.id, a]));
   const url = (rel?: string) => projectFileUrl(o.projectId, rel);
   return refs.map((ref) => {
-    const vs = o.versions.filter((v) => reelOf(v.montageId) === ref.id);
     const cs = o.comments.filter((c) => c.anchor.kind === "montage" && reelOf(c.anchor.montageId) === ref.id);
-    const last = vs.at(-1);
-    const ready = [...vs].reverse().find((v) => v.status === "ready" && v.file);
+    const last = o.exports[ref.id];
+    const ready = last?.file && existsSync(join(o.dir, last.file)) ? last : undefined;
     const m = o.montage(ref.id);
 
     // Stills in timeline order (media clips, and assets shown by graphics), spread over the reel.
@@ -110,22 +111,19 @@ export function reelSummaries(o: {
       id: ref.id,
       name: ref.name,
       status: last?.status ?? "draft",
-      versions: vs.length,
-      lastVersion: last && {
-        id: last.id,
-        n: last.n,
+      lastExport: last && {
         status: last.status,
         createdAt: last.createdAt,
         durationSeconds: +(last.durationFrames / last.fps).toFixed(2),
-        author: last.author,
+        upToDate: last.status === "ready" && o.revision?.(ref.id) === last.revision,
       },
-      thumbUrl: poster,
+      thumbUrl: poster ?? frames[0],
       videoUrl: url(ready?.file),
-      exportUrl: ready?.exportFile && existsSync(join(o.dir, ready.exportFile)) ? url(ready.exportFile) : undefined,
+      exportUrl: url(ready?.file),
       active: o.activeId ? ref.id === o.activeId : undefined,
       claude: o.claudeOn === ref.id || undefined,
       frames,
-      comments: { open: cs.filter((c) => OPEN.has(c.status)).length, toReview: cs.filter((c) => c.status === "fixed").length },
+      comments: { open: cs.filter((c) => OPEN.has(c.status)).length },
       rushes: { aroll: distinct((t) => t.id === mainId), broll: distinct((t) => t.id !== mainId && t.kind !== "audio" && t.role !== "graphics" && t.role !== "captions") },
       modifiedAt: stamps.sort().at(-1),
     };

@@ -1,11 +1,10 @@
-import type { Version } from "@cezane/core";
+import type { ExportRecord } from "@cezane/core";
 import { CircleAlert, CircleCheck, Clapperboard, Download, Folder, Loader2, Play, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { fileUrl } from "../api";
-import { playhead, useApp, useVersionMontage } from "../store";
-import { renderVersion } from "../ui/actions";
+import { playhead, useApp } from "../store";
+import { exportReel } from "../ui/actions";
 import { clockShort, relTime } from "../ui/format";
-import { VersionPicker } from "../ui/Pickers";
 import { FailureCard } from "../ui/RenderFailure";
 import { toast } from "../ui/toast";
 
@@ -37,11 +36,11 @@ const slug = (s: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "") || "cezane";
 
-/** Export: the 9:16 preview with the TikTok interface zones, and the render/download card. */
+/** Export: the exported video with the TikTok interface zones, and the export/download card. */
 export function ExportView() {
-  const { state, version } = useApp();
-  const montage = useVersionMontage(version, state?.montage);
-  const dims = montage?.settings ?? state?.montage.settings ?? { width: 1080, height: 1920, fps: 30 };
+  const { state } = useApp();
+  const record = state?.export;
+  const dims = { ...(state?.montage.settings ?? { width: 1080, height: 1920, fps: 30 }) };
   const aspect = dims.width / dims.height;
   const vertical = Math.abs(aspect - 9 / 16) < 0.02;
   const [zones, setZones] = useState(() => loadFlag(ZONES_KEY, true));
@@ -52,7 +51,7 @@ export function ExportView() {
     <div className="cv export scroll">
       <div className="ex">
         <div className="ex-prev">
-          <Preview version={version} w={w} h={h} zones={vertical && zones} />
+          <Preview record={record} w={w} h={h} zones={vertical && zones} />
           {vertical && (
             <button
               className="tgl"
@@ -68,16 +67,16 @@ export function ExportView() {
             </button>
           )}
         </div>
-        <ExportCard version={version} dims={dims} />
+        <ExportCard record={record} dims={dims} />
       </div>
     </div>
   );
 }
 
-function Preview({ version, w, h, zones }: { version?: Version; w: number; h: number; zones: boolean }) {
+function Preview({ record, w, h, zones }: { record?: ExportRecord; w: number; h: number; zones: boolean }) {
   const video = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
-  const file = version?.status === "ready" ? version.file : undefined;
+  const file = record?.file;
 
   // Space plays/pauses the preview (the montage view's transport keys are not mounted here).
   useEffect(() => {
@@ -102,8 +101,10 @@ function Preview({ version, w, h, zones }: { version?: Version; w: number; h: nu
       {file ? (
         <>
           <video
+            // A new export is a new file at the same path: reload it.
+            key={`${file}@${record?.createdAt}`}
             ref={video}
-            src={fileUrl(file)}
+            src={`${fileUrl(file)}?t=${encodeURIComponent(record?.createdAt ?? "")}`}
             playsInline
             preload="auto"
             onClick={toggle}
@@ -113,7 +114,7 @@ function Preview({ version, w, h, zones }: { version?: Version; w: number; h: nu
             // Open on the frame the timeline was showing.
             onLoadedMetadata={(e) => {
               const f = playhead.get();
-              if (f > 0 && version) e.currentTarget.currentTime = Math.min(e.currentTarget.duration, (f + 0.5) / version.fps);
+              if (f > 0 && record) e.currentTarget.currentTime = Math.min(e.currentTarget.duration, (f + 0.5) / record.fps);
             }}
           />
           {!playing && (
@@ -123,9 +124,7 @@ function Preview({ version, w, h, zones }: { version?: Version; w: number; h: nu
           )}
         </>
       ) : (
-        <div className="ex-empty">
-          {version?.status === "rendering" ? `Rendu de V${version.n}… ${Math.round(version.progress * 100)} %` : version?.status === "error" ? `V${version.n} n'a pas pu être rendue` : "Pas encore de version rendue"}
-        </div>
+        <div className="ex-empty">{record?.status === "rendering" ? `Export… ${Math.round(record.progress * 100)} %` : record?.status === "error" ? "L'export n'a pas pu se faire" : "Pas encore exporté"}</div>
       )}
       {zones && (
         <div className="safe" aria-hidden="true">
@@ -138,44 +137,32 @@ function Preview({ version, w, h, zones }: { version?: Version; w: number; h: nu
   );
 }
 
-function ExportCard({ version, dims }: { version?: Version; dims: { width: number; height: number; fps: number } }) {
+function ExportCard({ record, dims }: { record?: ExportRecord; dims: { width: number; height: number; fps: number } }) {
   const { state } = useApp();
-  const rendering = state?.versions.find((v) => v.status === "rendering");
-  const ready = version?.status === "ready" && version.file ? version : undefined;
-  const size = useFileSize(ready?.file);
-  const name = ready ? `${slug(state?.montage.name || state?.project.name || "cezane")}-v${ready.n}.mp4` : "";
+  const rendering = record?.status === "rendering";
+  const ready = record?.file ? record : undefined;
+  const size = useFileSize(ready?.file, ready?.createdAt);
+  const name = ready ? `${slug(state?.montage.name || state?.project.name || "cezane")}.mp4` : "";
 
-  const facts = !version
-    ? "Aucune version rendue pour ce montage."
-    : version.status === "rendering"
-      ? `Rendu en cours · ${Math.round(version.progress * 100)} %`
-      : version.status === "error"
-        ? `Rendu échoué ${relTime(version.createdAt)}`
-        : [
-            `Rendue ${relTime(version.createdAt)}`,
-            clockShort(version.durationFrames, version.fps),
-            `${dims.width}×${dims.height}`,
-            `${version.fps} i/s`,
-            version.renderSeconds ? `en ${Math.round(version.renderSeconds)} s` : undefined,
-          ]
+  const facts = !record
+    ? "Ce montage n'a pas encore été exporté. Le lecteur le montre tel quel : l'export ne sert qu'à publier."
+    : record.status === "rendering"
+      ? `Export en cours · ${Math.round(record.progress * 100)} %`
+      : record.status === "error"
+        ? `Export échoué ${relTime(record.createdAt)}`
+        : [`Exporté ${relTime(record.createdAt)}`, clockShort(record.durationFrames, record.fps), `${dims.width}×${dims.height}`, `${record.fps} i/s`, record.renderSeconds ? `en ${Math.round(record.renderSeconds)} s` : undefined]
             .filter(Boolean)
             .join(" · ");
 
   return (
     <div className="card13 ex-card">
       <div className="sec">
-        <div className="sh">
-          Version
-          <span className="r">
-            <VersionPicker align="right" empty="Aucune" />
-          </span>
-        </div>
+        <div className="sh">Export</div>
         <div className="pad c2">{facts}</div>
-        {version?.summary && <div className="pad ex-sum">{version.summary}</div>}
       </div>
       <div className="sec">
-        <div className="sh">Rendu</div>
-        <RenderStatus version={version} />
+        <div className="sh">État</div>
+        <ExportState record={record} />
       </div>
       <div className="sec last">
         <div className="sh">Fichier</div>
@@ -185,19 +172,19 @@ function ExportCard({ version, dims }: { version?: Version; dims: { width: numbe
           {size && <span className="c3">{size}</span>}
         </div>
         <div className="pad ex-acts">
-          <button className="btn lg" disabled={!state || Boolean(rendering)} onClick={() => void renderVersion()} title="Rendre une nouvelle version du montage">
+          <button className="btn lg" disabled={!state || rendering} onClick={() => void exportReel()} title="Exporter le montage en pleine résolution (remplace l'export précédent)">
             {rendering ? <Loader2 size={16} className="spin" /> : <Clapperboard size={16} />}
-            {rendering ? `Rendu de V${rendering.n}…` : "Rendre"}
+            {rendering ? "Export…" : "Exporter"}
           </button>
           {ready ? (
             <a className="btn pri lg" href={fileUrl(ready.file!)} download={name} onClick={() => toast(`${name} : téléchargement lancé`)} title={`Télécharger ${name}`}>
               <Download size={16} />
-              Exporter le .mp4
+              Télécharger le .mp4
             </a>
           ) : (
             <button className="btn pri lg" disabled>
               <Download size={16} />
-              Exporter le .mp4
+              Télécharger le .mp4
             </button>
           )}
         </div>
@@ -206,52 +193,40 @@ function ExportCard({ version, dims }: { version?: Version; dims: { width: numbe
   );
 }
 
-/** Where the displayed version stands against the montage being edited. */
-function RenderStatus({ version }: { version?: Version }) {
+/** Where the export stands against the montage being edited. */
+function ExportState({ record }: { record?: ExportRecord }) {
   const { state } = useApp();
-  if (!version)
+  if (!record)
     return (
       <div className="pad ex-st">
         <CircleAlert size={16} className="c3" />
-        Rien à exporter : clique sur « Rendre ».
+        Rien d'exporté : clique sur « Exporter » quand le montage te va.
       </div>
     );
-  if (version.status === "rendering")
+  if (record.status === "rendering")
     return (
       <div className="pad">
         <div className="ex-st">
           <Loader2 size={16} className="spin" />
-          Rendu de V{version.n} en cours
-          <span className="c2 r">{Math.round(version.progress * 100)} %</span>
+          Export en cours
+          <span className="c2 r">{Math.round(record.progress * 100)} %</span>
         </div>
         <div className="bar">
-          <i style={{ width: `${Math.max(2, version.progress * 100)}%` }} />
+          <i style={{ width: `${Math.max(2, record.progress * 100)}%` }} />
         </div>
       </div>
     );
-  // A failed render (the one shown, or a newer one): why, and what fixes it.
-  const last = state?.versions.at(-1);
-  const failed = version.status === "error" ? version : last?.status === "error" && last.n > version.n ? last : undefined;
-  if (failed)
+  if (record.status === "error")
     return (
       <div className="pad">
-        <FailureCard version={failed} kicker={failed !== version} />
+        <FailureCard record={record} />
       </div>
     );
-  const newer = [...(state?.versions ?? [])].reverse().find((v) => v.n > version.n && v.status === "ready");
-  const changed = state && state.revision !== version.revision;
-  if (newer)
+  if (state && state.revision !== record.revision)
     return (
       <div className="pad ex-st">
         <TriangleAlert size={16} className="warn" />
-        V{newer.n} est plus récente que cette version.
-      </div>
-    );
-  if (changed)
-    return (
-      <div className="pad ex-st">
-        <TriangleAlert size={16} className="warn" />
-        Le montage a changé depuis ce rendu.
+        Le montage a changé depuis l'export.
       </div>
     );
   return (
@@ -261,8 +236,8 @@ function RenderStatus({ version }: { version?: Version }) {
   );
 }
 
-/** "38,2 Mo" from a HEAD request on the file, once per file. */
-function useFileSize(file?: string): string | undefined {
+/** "38,2 Mo" from a HEAD request on the file, once per export. */
+function useFileSize(file?: string, at?: string): string | undefined {
   const [size, setSize] = useState<string>();
   useEffect(() => {
     setSize(undefined);
@@ -277,6 +252,6 @@ function useFileSize(file?: string): string | undefined {
     return () => {
       alive = false;
     };
-  }, [file]);
+  }, [file, at]);
   return size;
 }

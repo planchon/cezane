@@ -48,15 +48,15 @@ je lance.
 - La **barre de prompt** appelle le modèle directement, sans passer par Claude : zéro token.
 - Le **commentaire** (C) est une demande à Claude : « rends sa veste rouge et garde le même
   visage ». Claude choisit le modèle, écrit le prompt et génère. Même cycle de vie que les
-  commentaires du montage ([versions-commentaires.md](versions-commentaires.md)).
+  commentaires du montage ([commentaires.md](commentaires.md)).
 
 ## Le lien canvas ↔ montage
 
 Un clip de la timeline peut pointer vers un élément du canvas plutôt que vers un fichier figé.
 
-- Si je choisis une autre variante ou régénère cet élément, le montage se met à jour et produit
-  une nouvelle version à relire.
-- Dans l'autre sens, quand je commente un plan dans la vidéo finale, Claude sait quel élément du
+- Si je choisis une autre variante ou régénère cet élément, le montage se met à jour et le
+  lecteur le montre aussitôt.
+- Dans l'autre sens, quand je commente un plan dans le montage, Claude sait quel élément du
   canvas l'a produit et peut le régénérer.
 
 ## Technique

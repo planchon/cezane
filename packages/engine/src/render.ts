@@ -3,6 +3,7 @@ import { join, relative } from "node:path";
 import {
   type Asset,
   type CaptureEvent,
+  type CutoutPiece,
   type FrameRange,
   type LookItem,
   type MediaClip,
@@ -14,11 +15,13 @@ import {
   mergeRanges,
   montageDuration,
   planSegments,
+  previewFile,
   segmentDescriptor,
   stableStringify,
 } from "@cezane/core";
-import { audioKey, mixAudio } from "./audio";
-import { lutHash, lutPath } from "./grade";
+import { audibleClips, audioKey, type Bus, mixAudio } from "./audio";
+import { CUTOUT_VERSION } from "./cutout";
+import { lutContents, lutHash, lutPath } from "./grade";
 import { CACHE_DIR, ffmpeg, REPO_DIR, sha256 } from "./proc";
 import type { RenderWorker } from "./worker";
 
@@ -78,27 +81,71 @@ export function fileUrl(env: Pick<RenderEnv, "baseUrl">, a: Asset, file: string 
   return file ? `${env.baseUrl}/files/cache/${a.hash}/${file}` : undefined;
 }
 
-export function timelineProps(m: Montage, env: Pick<RenderEnv, "assets" | "baseUrl">): TimelineProps {
+/**
+ * What the props are for: the player and `look` (proxies, the sound in the composition) or an
+ * export (full-resolution copies and cutouts, silent: ffmpeg mixes the soundtrack).
+ */
+export type PropsMode = "preview" | "export";
+
+/** The cut-out pieces of a source; a cutout of the whole source (before 2026-11-30) counts as one full-resolution piece. */
+export function cutoutPieces(a: Asset): CutoutPiece[] {
+  const out = [...(a.derived.cutouts ?? [])];
+  if (a.derived.cutout && a.duration) out.push({ start: 0, end: a.duration, file: a.derived.cutout, res: "full" });
+  return out;
+}
+
+const loudnessMemo = new Map<string, number | undefined>();
+/** Integrated loudness of a source, from its analysis. */
+function loudnessOf(a: Asset): number | undefined {
+  const p = a.derived.analysis && join(CACHE_DIR, a.hash, a.derived.analysis);
+  if (!p || !existsSync(p)) return undefined;
+  const key = `${p}@${statSync(p).mtimeMs}`;
+  if (!loudnessMemo.has(key)) loudnessMemo.set(key, (JSON.parse(readFileSync(p, "utf8")) as { loudness?: number }).loudness);
+  return loudnessMemo.get(key);
+}
+
+/** What the composition needs about each asset, for the player (`preview`) or an export. */
+export function renderAssets(m: Montage | undefined, env: Pick<RenderEnv, "assets" | "baseUrl">, mode: PropsMode = "preview"): Record<string, RenderAsset> {
   const assets: Record<string, RenderAsset> = {};
+  const preset = m?.audio.voice ?? "none";
   for (const a of env.assets.values()) {
-    const url = a.kind === "audio" ? fileUrl(env, a, a.derived.audio) : fileUrl(env, a, a.derived.normalized);
+    const video = mode === "export" ? (a.derived.normalized ?? previewFile(a)) : previewFile(a);
+    const url = a.kind === "audio" ? fileUrl(env, a, a.derived.audio) : fileUrl(env, a, video);
     if (!url) continue;
-    const graded: Record<string, { url: string; cutoutUrl?: string }> = {};
-    for (const [key, g] of Object.entries(a.derived.graded ?? {})) graded[key] = { url: fileUrl(env, a, g.file)!, cutoutUrl: fileUrl(env, a, g.cutout) };
+    const pieces = cutoutPieces(a).filter((p) => mode === "preview" || p.res === "full");
+    // The player prefers the light pieces; an export only has full-resolution ones.
+    pieces.sort((x, y) => (x.res === y.res ? 0 : x.res === "proxy" ? -1 : 1));
     assets[a.id] = {
       kind: a.kind,
       url,
       width: a.width,
       height: a.height,
       duration: a.duration,
-      cutoutUrl: fileUrl(env, a, a.derived.cutout),
+      cutouts: pieces.length ? pieces.map((p) => ({ start: p.start, end: p.end, url: fileUrl(env, a, p.file)! })) : undefined,
       subject: subjectTrack(a),
       footage: a.provenance.type === "import",
-      graded,
       events: captureEvents(a),
+      ...(mode === "preview" && a.derived.audio
+        ? { audioUrl: fileUrl(env, a, a.derived.audio), voiceUrl: preset !== "none" ? fileUrl(env, a, a.derived.voices?.[preset]) : undefined, loudness: loudnessOf(a) }
+        : {}),
     };
   }
-  return { montage: m, assets };
+  return assets;
+}
+
+export function timelineProps(m: Montage, env: Pick<RenderEnv, "assets" | "baseUrl"> & { projectDir?: string }, mode: PropsMode = "preview"): TimelineProps {
+  return { montage: m, assets: renderAssets(m, env, mode), luts: lutContents(m, env.projectDir) };
+}
+
+/** Where the montage's voice clips get their sound: the rush already through the voice chain when it is there. */
+export function voiceSources(m: Montage, assets: Map<string, Asset>) {
+  const preset = m.audio.voice;
+  const raw = (a: Asset) => (a.derived.audio ? join(CACHE_DIR, a.hash, a.derived.audio) : undefined);
+  const processed = (a: Asset) => (preset !== "none" && a.derived.voices?.[preset] ? join(CACHE_DIR, a.hash, a.derived.voices[preset]) : undefined);
+  const voiceClips = audibleClips(m, assets, raw).filter((c) => c.bus === "voice");
+  const voiceProcessed = preset !== "none" && voiceClips.length > 0 && voiceClips.every((c) => processed(assets.get(c.clip.assetId)!));
+  const wavPath = (a: Asset, bus: Bus) => (voiceProcessed && bus === "voice" ? processed(a) : raw(a));
+  return { wavPath, voiceProcessed };
 }
 
 export type RenderResult = { keys: string[]; changed: FrameRange[]; rendered: number; total: number; seconds: number };
@@ -122,7 +169,7 @@ export async function renderMontage(
     assetHash: (id: string) => env.assets.get(id)?.hash ?? `missing:${id}`,
     componentVersion: versions.component,
     renderVersion: versions.render,
-    cutoutHash: (id: string) => `${env.assets.get(id)?.hash}:${env.assets.get(id)?.derived.cutout ?? "none"}`,
+    cutoutHash: (id: string) => `${env.assets.get(id)?.hash}:cutout-v${CUTOUT_VERSION}`,
     gradeOf: (c: MediaClip) => {
       const a = env.assets.get(c.assetId);
       const g = a && effectiveGrade(c, m.settings, a.provenance.type === "import");
@@ -137,7 +184,7 @@ export async function renderMontage(
   const audioDir = join(env.projectDir, ".cezane/audio");
   mkdirSync(segDir, { recursive: true });
   mkdirSync(audioDir, { recursive: true });
-  const props = timelineProps(m, env);
+  const props = timelineProps(m, env, "export");
   const todo = segs.map((s, i) => ({ s, key: keys[i]! })).filter(({ key }) => !existsSync(join(segDir, `${key}.mp4`)));
   const todoFrames = todo.reduce((n, x) => n + x.s.end - x.s.start, 0);
   let doneFrames = 0;
@@ -152,9 +199,9 @@ export async function renderMontage(
     doneFrames += len;
   }
   onProgress(videoShare, "son");
-  const wavPath = (a: Asset) => (a.derived.audio ? join(CACHE_DIR, a.hash, a.derived.audio) : undefined);
+  const { wavPath, voiceProcessed } = voiceSources(m, env.assets);
   const audio = join(audioDir, `${audioKey(m, env.assets, wavPath)}.m4a`);
-  await mixAudio(m, env.assets, wavPath, audio, (p) => onProgress(videoShare + p * 0.1, "son"));
+  await mixAudio(m, env.assets, wavPath, audio, (p) => onProgress(videoShare + p * 0.1, "son"), { voiceProcessed });
   onProgress(0.96, "assemblage");
   const list = join(segDir, `concat-${Date.now()}.txt`);
   await Bun.write(list, keys.map((k) => `file '${join(segDir, `${k}.mp4`)}'`).join("\n"));
@@ -167,11 +214,11 @@ export async function renderMontage(
 
 /** One image with several labeled frames (and optional zoomed regions), for Claude. */
 export async function look(m: Montage, env: RenderEnv, items: LookItem[], out: string, columns?: number): Promise<string> {
-  await env.worker.request("look", { props: { ...timelineProps(m, env), items, columns }, out });
+  await env.worker.request("look", { props: { ...timelineProps(m, env, "preview"), items, columns }, out });
   return out;
 }
 
 export async function still(m: Montage, env: RenderEnv, frame: number, out: string, scale = 0.5): Promise<string> {
-  await env.worker.request("still", { props: timelineProps(m, env), frame, out, scale });
+  await env.worker.request("still", { props: timelineProps(m, env, "preview"), frame, out, scale });
   return out;
 }

@@ -23,7 +23,7 @@ export const duration = (s: number) => clockShort(s, 1);
 
 /** Second line under a file in the viewer: duration and origin, or when it was made. */
 export function fileSub(f: ProjectFile): string {
-  if (f.version) return `V${f.version.n}${f.duration ? ` · ${duration(f.duration)}` : ""}`;
+  if (f.export) return `export${f.duration ? ` · ${duration(f.duration)}` : ""}`;
   if (f.duration && f.kind !== "image") return [duration(f.duration), f.capture ? "capture" : f.generated ? "généré" : undefined].filter(Boolean).join(" · ");
   return relTime(f.createdAt);
 }

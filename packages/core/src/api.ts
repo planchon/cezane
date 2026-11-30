@@ -1,19 +1,22 @@
-import type { Asset, CanvasDoc, Comment, Montage, Project, Provenance, Region, Version, Word } from "./schema";
+import type { Asset, CanvasDoc, Comment, ExportRecord, FrameRange, Montage, Project, Provenance, Region, Word } from "./schema";
 
 // ───────────────────────── Render contract (server → Remotion) ─────────────────────────
 
 /** What the Remotion `Timeline` composition needs about an asset: URLs served by the cezane server. */
 export type RenderAsset = {
   kind: Asset["kind"];
-  url: string; // normalized video (H.264 CFR mp4), image, or audio
-  width?: number;
+  url: string; // video (the proxy in the player and `look`, the full-resolution copy in an export), image, or audio
+  width?: number; // of the source: the layout does not depend on the file's resolution
   height?: number;
   duration?: number; // seconds
-  cutoutUrl?: string; // webm vp9 with alpha
+  cutouts?: { start: number; end: number; url: string }[]; // person cutouts of passages of the source (seconds), webm vp9 with alpha
   subject?: SubjectTrack; // where the person is, for text behind them
   footage?: boolean; // imported footage (gets the montage grade); captures and generated images do not
-  graded?: Record<string, { url: string; cutoutUrl?: string }>; // gradeFileKey → graded copies
   events?: CaptureEvent[]; // what happened during a screen recording (drives the cursor overlay)
+  /** Player only: the sound of the asset (the voice through the montage's voice chain when it is ready) and its loudness. */
+  audioUrl?: string;
+  voiceUrl?: string;
+  loudness?: number; // integrated LUFS of the source
 };
 
 /**
@@ -41,7 +44,14 @@ export type SubjectTrack = { fps: number; frames: number[][] };
 export type TimelineProps = {
   montage: Montage;
   assets: Record<string, RenderAsset>;
+  /** .cube content of the LUTs the montage uses, by name: the grade is applied live on the GPU. */
+  luts?: Record<string, string>;
+  /** The player plays the sound itself; renders stay silent (ffmpeg mixes the soundtrack of an export). */
+  audio?: boolean;
 };
+
+/** GET /api/preview: what the player needs besides the montage (refetched when `ServerState.previewKey` changes). */
+export type PreviewProps = Omit<TimelineProps, "montage" | "audio">;
 
 /** Input props of the `Look` composition: several labeled frames in one image, for Claude. */
 export type LookItem = { label: string; frame: number; montage?: Montage; region?: Region };
@@ -74,12 +84,12 @@ export type Job = {
   id: string;
   projectId?: string; // owner project (jobs share one scheduler across projects)
   montageId?: string; // the reel a render belongs to
-  kind: "ingest" | "render" | "generate" | "capture" | "cutout";
+  kind: "ingest" | "render" | "generate" | "capture" | "cutout" | "prepare"; // prepare: a voice through its chain, in the background
   label: string;
   status: "queued" | "running" | "done" | "error";
   progress: number; // 0..1
   error?: string;
-  result?: { assetId?: string; versionId?: string; [k: string]: unknown };
+  result?: { assetId?: string; montageId?: string; [k: string]: unknown };
   createdAt: string;
 };
 
@@ -97,16 +107,20 @@ export type ClaudeEvent = {
   alwaysRules?: string[];
   /** permission: it spends money (paid generation): asks at every level, never "toujours". */
   paid?: boolean;
+  /** The reel whose session it belongs to (the Claude tab shows the selected reel's session). */
+  montageId?: string;
 };
 
 export type ClaudeStatus = {
   running: boolean;
   task?: string;
   startedAt?: string;
-  model: string;
+  model: string; // the editing sessions
+  takesModel: string; // the repeated-takes pass
   montageId?: string; // the reel the running session edits (pinned when it started)
-  repairing?: string; // the failed version the running session repairs (POST /api/versions/:id/repair)
+  repairing?: string; // the reel whose failed export the running session repairs (POST /api/export/repair)
   takes?: boolean; // the running session is the repeated-takes pass (the text stays editable)
+  conversation?: { startedAt: string; sends: number }; // the selected reel's conversation with Claude, if one is going on
 };
 
 export type ServerState = {
@@ -115,8 +129,14 @@ export type ServerState = {
   project: Project;
   montage: Montage;
   revision: number; // of the selected reel
-  comments: Comment[]; // the selected reel's comments, plus the canvas comments
-  versions: Version[]; // the selected reel's versions
+  comments: Comment[]; // the selected reel's comments to send or with Claude, plus the canvas ones (handled ones leave the app)
+  export?: ExportRecord; // the selected reel's last export
+  /** What the last Claude session on the selected reel changed: highlighted on the timeline, undone in one click. */
+  session?: SessionChanges;
+  /** Changes when the player's assets change (a proxy, a cutout, a voice is ready): refetch GET /api/preview. */
+  previewKey: string;
+  /** Clips of the selected reel whose sources are being prepared (cutout, proxy, voice): shown as is meanwhile. */
+  preparing: string[];
   jobs: Job[];
   claude: ClaudeStatus;
   /** Every reel of the project (the selected one has `active`). `montage` is the selected reel. */
@@ -132,22 +152,32 @@ export type ServerEvent =
 
 // ───────────────────────── Projects (home tab) ─────────────────────────
 
-/** A reel = a montage of a project. Status and thumbnail come from its latest version. */
+/** What a Claude session changed on a reel. */
+export type SessionChanges = {
+  montageId: string;
+  fromRevision: number; // before the session: "Annuler la session" goes back there
+  toRevision: number;
+  changed: FrameRange[]; // passages whose content changed (timeline frames of the current montage)
+  comments?: string[]; // the comments the session handled ("Annuler la session" puts them back to send)
+  task?: string;
+  at: string;
+};
+
+/** A reel = a montage of a project. Status and thumbnail come from its export. */
 export type ReelSummary = {
   id: string; // montage id
   name: string;
-  status: "draft" | "rendering" | "ready" | "error"; // draft: never rendered
-  versions: number;
-  lastVersion?: { id: string; n: number; status: Version["status"]; createdAt: string; durationSeconds: number; author?: Version["author"] };
-  thumbUrl?: string; // poster of the latest ready version
-  videoUrl?: string; // latest ready render
-  exportUrl?: string; // the same render in Exports/
+  status: "draft" | "rendering" | "ready" | "error"; // draft: never exported
+  lastExport?: { status: ExportRecord["status"]; createdAt: string; durationSeconds: number; upToDate: boolean };
+  thumbUrl?: string; // poster of the export, else of the first shot
+  videoUrl?: string; // the export
+  exportUrl?: string; // the export in Exports/
   active?: boolean; // the project's selected reel (what its unscoped routes and Claude act on)
   claude?: boolean; // Claude is working on this reel now
-  frames?: string[]; // up to 3 stills across the reel (asset posters in timeline order, else the render poster)
-  comments?: { open: number; toReview: number }; // open: draft/sent/in progress/reopened; toReview: fixed by Claude, not validated yet
+  frames?: string[]; // up to 3 stills across the reel (asset posters in timeline order, else the export poster)
+  comments?: { open: number }; // to send to Claude, or with Claude (handled ones leave the app)
   rushes?: { aroll: number; broll: number }; // distinct media on the main track and on the B-roll tracks
-  modifiedAt?: string; // latest change of the reel (montage file, version)
+  modifiedAt?: string; // latest change of the reel (montage file, export)
 };
 
 export type ProjectSummary = {
@@ -233,7 +263,7 @@ export type ProjectFile = {
   /** Generated files: the recipe in plain fields, plus the reference assets it was made from. */
   generated?: { prompt: string; provider: string; model: string; cost?: number; references: { assetId: string; name?: string; path?: string }[] };
   capture?: { source: string; target: string };
-  version?: { id: string; n: number; montageId: string; summary: string }; // Exports/: the version it is
+  export?: { montageId: string; name: string }; // Exports/: the reel it is the export of
   usedIn?: string[]; // montage ids whose current cut uses the asset
 };
 
@@ -297,24 +327,26 @@ export type GraphicInfo = { name: string; description: string; props: Record<str
  * (the folder given to `cezane serve`), as the unscoped /api/<route>.
  * GET    /api/state                       ServerState
  * GET    /api/events                      SSE stream of ServerEvent
- * GET    /api/claude/log                  ClaudeEvent[] (current/last session)
+ * GET    /api/claude/log                  ClaudeEvent[]: the selected reel's current editing session, everything Claude did in it
  * POST   /api/claude/send   {commentIds?} send draft comments to Claude (all drafts when omitted)
- * POST   /api/claude/ask    {text}        free instruction to Claude
+ * POST   /api/claude/ask    {text, frame?, clipId?}  instruction to Claude, with where the user is (playhead, selected clip)
+ * POST   /api/claude/new-conversation    the selected reel's next send starts a new editing session with Claude
+ * PUT    /api/claude/models {model?, takesModel?}   the models of the editing sessions and of the repeated-takes pass
  * POST   /api/claude/stop
  * POST   /api/claude/permission/:id {allow, message?, always?}  always: also save the request's alwaysRules
  * POST   /api/comments      {anchor, text, snapshot?: dataURL jpeg}  → Comment (draft)
- * POST   /api/comments/:id/reply {text}   user message; a fixed comment becomes reopened
- * POST   /api/comments/:id/status {status: "validated" | "reopened" | "draft"}
+ * PATCH  /api/comments/:id {text}         the text of a comment not sent yet
  * DELETE /api/comments/:id
  * GET    /api/reels                       ReelSummary[] (the project's montages)
  * POST   /api/reels         {name, select?}  create a reel (empty montage, same format as the selected one) → ReelSummary; selected unless select:false
  * POST   /api/reels/:id/select            make it the project's selected reel → ServerState
  * PATCH  /api/reels/:id     {name}        rename a reel → ReelSummary
- *   Every montage route (state, events, edit, undo, render, versions, comments, claude, mcp) acts on the
+ *   Every montage route (state, events, edit, undo, export, preview, comments, claude, mcp) acts on the
  *   selected reel. A Claude session stays on the reel it started on (its MCP URL carries ?reel=<id>).
- * POST   /api/render        {summary?}    render a new version → Job
- * POST   /api/versions/:id/restore        restore a version's montage as a new revision
+ * GET    /api/preview                     PreviewProps: the player's assets (proxies, cutouts, voices) and LUTs
+ * POST   /api/export                      export the montage into Exports/<reel>.mp4 (over the previous export) → ExportRecord
  * POST   /api/undo                        revert the last montage revision
+ * POST   /api/undo-session                go back to the revision before the last Claude session (as a new revision)
  * POST   /api/import        {paths}       import local files → Asset[]
  * POST   /api/upload        multipart "file" fields → Asset[]
  * GET    /api/transcript/:assetId         Transcript | null
@@ -329,18 +361,16 @@ export type GraphicInfo = { name: string; description: string; props: Record<str
  * GET    /api/workflows                   Workflow[]
  * POST   /api/workflows     {name, shapes, bindings} → Workflow
  * GET    /api/files                       FilesListing (Rushes, Générés, Captures, Exports)
- * POST   /api/reveal        {path? | assetId? | versionId?}  show in the Finder (`open -R`); nothing = the project folder
+ * POST   /api/reveal        {path? | assetId? | export?}  show in the Finder (`open -R`); nothing = the project folder
  * POST   /api/capture       {target: "web"|"ios", mode?, url?, …} → Job (one capture at a time, all projects)
- * POST   /api/versions/:id/export         (re)link a ready render into Exports/ → Version
- *   A failed version has `failure` (missing | interrupted | technical, see RenderFailure):
- * POST   /api/versions/:id/retry          render the failed version again, in place (same number, same montage) → Version
- * POST   /api/versions/:id/remove-clips {assetIds?}  remove the clips using these assets (default: failure.assetIds) from the reel → {removed, revision}
- * POST   /api/versions/:id/repair         Claude session on the reel: find and fix the cause, then the reel is rendered again → {ok}
- * GET    /api/versions/:id/log            end of the render log (.cezane/renders/<id>.log), text/plain
+ *   A failed export has `failure` (missing | interrupted | technical, see RenderFailure):
+ * POST   /api/export/remove-clips {assetIds?}  remove the clips using these assets (default: failure.assetIds) from the reel → {removed, revision}
+ * POST   /api/export/repair               Claude session on the reel: find and fix the cause, then the reel is exported again → {ok}
+ * GET    /api/export/log                  end of the export log (.cezane/exports/<montageId>.log), text/plain
  * POST   /api/mcp[?reel=<id>]             MCP endpoint of the project (Claude), on the selected reel or `reel`; the default project is also on /mcp
  * GET    /files/p/:projectId/<path>       project files (Range supported); /files/project/<path> = default project
  * GET    /files/cache/<hash>/<file>       ingestion derivatives (Range supported, shared by all projects)
  */
 export type ApiDoc = never;
 
-export type { Asset, CanvasDoc, Comment, Montage, Project, Version, Word };
+export type { Asset, CanvasDoc, Comment, ExportRecord, Montage, Project, Word };

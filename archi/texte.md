@@ -8,39 +8,30 @@ faut aussi **enlever les prises que je ne garde pas**, et c'est moi qui choisis 
 
 Un onglet du panneau de droite de la vue Timeline, à côté de Commentaires et Claude.
 
-```
-┌─ Propriétés · Commentaires · Texte · Claude ─┐
-│ Prises en double · 1 à choisir  [Garder les   │
-│                                   dernières]  │
-│ ┌ ① « Salut ! Aujourd'hui je vais vous… » ──┐ │
-│ │ [▶ 1] [▶ 2] [▶ 3]                          │ │
-│ │ [Garder la prise 3]  Pas un doublon        │ │
-│ └────────────────────────────────────────────┘ │
-│ IMG_0412                               0:00   │
-│ ┃ Prise 1/3                                   │
-│ ┃ Salut, aujourd'hui je vais vous montrer…    │
-│ ┃ Prise 2/3 …                                 │
-│   Le secret, c'est le premier plan. ~~euh~~   │
-│ Changement de plan                     1:42   │
-├───────────────────────────────────────────────┤
-│ 12 mots              ▶   Remettre   Couper    │
-└───────────────────────────────────────────────┘
+```mermaid
+flowchart LR
+  W["Clic sur un mot"] --> K{"Dans le montage ?"}
+  K -->|oui| T["La tête de lecture de la timeline va sur ce mot"]
+  K -->|"non (barré)"| M["Fenêtre : le passage coupé du rush,<br/>« Remettre dans le montage »"]
+  P["Carte de prises : « Comparer les prises »"] --> C["Fenêtre : les prises côte à côte,<br/>« Garder celle-ci » sous chacune"]
 ```
 
 - **Le texte** : tous les mots transcrits des rushes de la piste principale, dans l'ordre du
   montage. Ce qui a été coupé (par moi ou par Claude) reste à sa place, barré en gris. Un titre
   par rush, et un « Changement de plan » quand l'analyse en voit un dans un rush.
-- **Clic sur un mot** : le rush est lu au centre, à la place de la version, depuis ce mot. C'est
-  le fichier source, il n'y a pas de rendu à attendre. Le mot lu est surligné. Échap ou « V4 »
-  revient à la version.
+- **Le centre ne montre que le montage** : on n'y lit jamais un rush à la place de la timeline.
+- **Clic sur un mot** gardé : la tête de lecture de la timeline va sur ce mot, et le lecteur le
+  montre. Le mot sous la tête de lecture est surligné pendant la lecture.
+- **Clic sur un mot barré** : il n'est pas dans le montage, donc il s'écoute dans une fenêtre, avec
+  tout le passage coupé autour et « Remettre dans le montage ».
 - **Sélectionner du texte puis ⌫** : le passage est coupé du montage sur toutes les pistes
   (`cut_range`). La pause avant le passage reste, celle d'après part.
 - **Remettre** : le texte barré sélectionné revient à sa place (`insert_range`). Si rien d'autre
   n'est coupé entre lui et le bord du trou, la pause qui allait avec revient aussi (moins d'une
   seconde). Les sous-titres sont refaits, avec le même style.
-- **⌘Z** annule la dernière révision.
-- Les modifications font une révision du montage tout de suite ; la vidéo se rend quand je clique
-  « Rendre ». L'onglet le rappelle quand le montage a changé depuis la dernière version.
+- **⌘Z** annule la dernière révision, depuis n'importe quel onglet.
+- Les modifications font une révision du montage tout de suite, et le lecteur direct les montre
+  aussitôt ([vitesse.md](vitesse.md)).
 - Pendant que Claude travaille sur ce reel, le texte n'est pas modifiable (les deux éditions se
   marcheraient dessus).
 
@@ -70,10 +61,14 @@ Rien de déterministe ne décide de ce qu'est un doublon : c'est un jugement, do
 
 ### Choisir
 
-- Dans chaque carte (en terre cuite, puisque c'est Claude qui les propose), la note de Claude,
-  et la dernière prise présélectionnée. Chaque prise s'écoute.
-- « Garder la prise N » coupe les autres prises du groupe. Si la prise choisie était coupée, elle
-  revient d'abord à sa place.
+- Chaque carte (en terre cuite, puisque c'est Claude qui les propose) montre la phrase, la note
+  de Claude et les prises (barrées quand elles sont coupées). « Comparer les prises », un numéro
+  de prise ou l'étiquette « Prise 2/3 » du texte ouvrent une fenêtre.
+- **La fenêtre** met les prises côte à côte, chacune lue seulement sur son passage du rush, la
+  dernière en premier. Espace lit ou met en pause, ←/→ passent d'une prise à l'autre, Échap
+  ferme. Le mot entendu est surligné dans le texte.
+- « Garder celle-ci », sous une prise, coupe les autres prises du groupe. Si la prise choisie était
+  coupée, elle revient d'abord à sa place. Une carte déjà choisie propose « Revoir ».
 - « Garder les dernières partout » fait la même chose pour tous les groupes à choisir, en une
   révision.
 - « Pas un doublon » écarte le groupe.
@@ -82,7 +77,6 @@ Rien de déterministe ne décide de ce qu'est un doublon : c'est un jugement, do
 
 Claude ne coupe jamais une prise de lui-même. `overview` signale les groupes à choisir, et
 `takes` les liste. S'il voit un groupe faux ou manquant, il renvoie la liste complète corrigée.
-Il termine en disant combien de groupes restent à choisir.
 
 ## Ce qui est stocké
 

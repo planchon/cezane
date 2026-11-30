@@ -1,0 +1,19 @@
+{
+  "source": "~/Cezane/Projets/2911",
+  "montageId": "m_72ikw6",
+  "warmRevision": 2,
+  "renderChain": [
+    { "rev": 4, "name": "V1 · premier montage, cache vide" },
+    { "rev": 7, "name": "V3 · commentaires 1 et 3 à 7" },
+    { "rev": 8, "name": "V4 · un mème ajouté" },
+    { "rev": 8, "name": "Nouveau rendu sans changement" }
+  ],
+  "firstCut": {
+    "prompt": "commence le montage par faire le derushage classique : plus de euh, plus de temps morts. ensuite mets le la musique après que j'ai dis que je suis personne. \najoute l'image du nombre de follower derriere moi quand je le dis"
+  },
+  "batch": {
+    "revision": 4,
+    "comments": ["k_2x2kvo", "k_l17mps", "k_c06xu3", "k_90gtim", "k_on6ukm", "k_v00qlr"],
+    "note": "Le commentaire #2 (k_g9zgrh, le mème) est exclu : le 29, il a lancé une génération d'image Codex de 171 s qui a échoué."
+  }
+}

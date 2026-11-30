@@ -14,11 +14,14 @@ export type RegistryEntry = {
 type RegistryDoc = { version: 1; projects: RegistryEntry[]; hidden: string[] };
 
 const now = () => new Date().toISOString();
-/** Absolute, symlinks resolved when the folder exists (/tmp = /private/tmp), NFC. */
+/**
+ * Absolute, symlinks resolved when the folder exists (/tmp = /private/tmp), with the case it has on
+ * disk (macOS: ~/Cezane and ~/cezane are one folder, and must be one project), NFC.
+ */
 const norm = (p: string) => {
   const abs = resolve(p);
   try {
-    return nfc(realpathSync(abs));
+    return nfc(realpathSync.native(abs));
   } catch {
     return nfc(abs);
   }
@@ -47,6 +50,7 @@ export class ProjectRegistry {
     this.demoDirs = (opts.demoDirs ?? []).map(norm);
     this.doc = existsSync(this.file) ? (JSON.parse(readFileSync(this.file, "utf8")) as RegistryDoc) : { version: 1, projects: [], hidden: [] };
     this.doc.hidden ??= [];
+    this.dedupe();
     this.refresh();
   }
 
@@ -66,6 +70,23 @@ export class ProjectRegistry {
     const used = new Set([...this.doc.projects.map((p) => p.id), ...RESERVED]);
     if (!used.has(base)) return base;
     for (let i = 2; ; i++) if (!used.has(`${base}-${i}`)) return `${base}-${i}`;
+  }
+
+  /**
+   * One entry per folder: paths saved with another case or through a symlink are the same folder
+   * (it was opened twice, two servers writing the same files). The first entry stays.
+   */
+  private dedupe() {
+    const before = JSON.stringify(this.doc);
+    const seen = new Set<string>();
+    this.doc.projects = this.doc.projects.filter((p) => {
+      p.path = norm(p.path);
+      if (seen.has(p.path)) return false;
+      seen.add(p.path);
+      return true;
+    });
+    this.doc.hidden = [...new Set(this.doc.hidden.map(norm))];
+    if (JSON.stringify(this.doc) !== before) this.save();
   }
 
   /** Finds new folders in ~/Cezane/Projets, adds the demos, drops demos whose checkout is gone. */

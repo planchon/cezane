@@ -31,7 +31,7 @@ allow  Read(./**) Read(~/Cezane/**) Edit(./**) Edit(~/Cezane/**)
        Bash(cat:*) Bash(head:*) Bash(tail:*) Bash(wc:*) WebFetch WebSearch
        + les règles ajoutées
 ask    Edit(~/Cezane/settings.json) Edit(~/Cezane/projets.json)
-       Edit(./cezane.json) Edit(./versions.json) Edit(./comments.json)
+       Edit(./cezane.json) Edit(./comments.json)
        Edit(./montages/**) Edit(./canvases/**) Edit(./.cezane/**)
 additionalDirectories  ~/Cezane
 ```

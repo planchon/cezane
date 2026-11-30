@@ -11,14 +11,19 @@
     },
     "packages/app": {
       "name": "@cezane/app",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@cezane/core": "workspace:*",
+        "@cezane/remotion": "workspace:*",
         "@fontsource-variable/fraunces": "^5.2.8",
         "@fontsource-variable/inter": "^5.2.8",
+        "@remotion/effects": "4.0.543",
+        "@remotion/media": "4.0.543",
+        "@remotion/player": "4.0.543",
         "lucide-react": "^1.73.0",
         "react": "^19.2.0",
         "react-dom": "^19.2.0",
+        "remotion": "4.0.543",
         "tldraw": "^5.6.0",
       },
       "devDependencies": {
@@ -52,7 +57,9 @@
       "dependencies": {
         "@cezane/core": "workspace:*",
         "@remotion/bundler": "4.0.543",
+        "@remotion/effects": "4.0.543",
         "@remotion/google-fonts": "4.0.543",
+        "@remotion/media": "4.0.543",
         "@remotion/renderer": "4.0.543",
         "react": "^19.2.0",
         "react-dom": "^19.2.0",

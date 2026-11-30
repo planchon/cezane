@@ -707,10 +707,13 @@ export class Cezane {
             const cur = s.asset(a.id);
             if (f && cur) s.updateAsset(a.id, { derived: { voices: { ...(cur.derived.voices ?? {}), [preset]: f } } });
           });
+    // The player plays light pieces cut from the proxy: a full-resolution piece (an export's, or the
+    // whole-source cutout made before 2026-11-30: 1440 px wide, a keyframe every 4 s) shows meanwhile,
+    // but decoding and seeking it stalled the player where text goes behind the person.
     for (const [assetId, needs] of groupBy(cutoutNeeds(m), (n) => n.assetId)) {
       const a = s.asset(assetId);
       if (!a || a.kind !== "video" || !previewFile(a)) continue;
-      const missing = needs.filter((n) => !pieceCovering(cutoutPieces(a), n.start, n.end));
+      const missing = needs.filter((n) => !pieceCovering(cutoutPieces(a), n.start, n.end, "proxy"));
       for (const span of cutoutPassages(missing, a.duration))
         this.background(`cutout:${a.id}:${span.start}-${span.end}`, "cutout", `Détourage · ${a.name}`, (update) => this.cutPiece(a.id, span, "proxy", update));
     }

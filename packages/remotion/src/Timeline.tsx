@@ -50,30 +50,35 @@ function useGradeEffects(clip: MediaClip, asset: RenderAsset, montage: Montage) 
 }
 
 /**
- * The cut-out piece to draw for a clip: one covering its whole visible window, else (pieces made for
- * single frames, by `look`) the one covering the source time of the current frame.
+ * The cut-out piece to draw for a clip: one covering the frames it shows ([from, from + len) of the
+ * clip), else (pieces made for single frames, by `look`) the one covering the current frame.
  */
-function pieceFor(asset: RenderAsset, clip: MediaClip, fps: number, frame: number) {
+function pieceFor(asset: RenderAsset, clip: MediaClip, fps: number, frame: number, from: number, len: number) {
   const eps = 1e-3;
-  const t0 = clip.srcIn;
-  const t1 = clip.srcIn + (clip.duration / fps) * clip.speed;
+  const t0 = clip.srcIn + (from / fps) * clip.speed;
+  const t1 = clip.srcIn + ((from + len) / fps) * clip.speed;
   const whole = asset.cutouts?.find((p) => p.start <= t0 + eps && p.end >= t1 - eps);
   if (whole) return whole;
   const t = clip.srcIn + (frame / fps) * clip.speed;
   return asset.cutouts?.find((p) => p.start <= t + eps && p.end > t);
 }
 
-const MediaClipView: React.FC<{ clip: MediaClip; asset: RenderAsset; montage: Montage; forceCutout?: boolean; window?: [number, number] }> = ({
+/**
+ * A media clip. `part`: only a part of it is drawn, its own Sequence starting `part.from` frames into
+ * the clip (the person's cutout over a `behind` graphic): that Sequence is premounted like any other,
+ * so the cutout is loaded and on its frame before the graphic shows.
+ */
+const MediaClipView: React.FC<{ clip: MediaClip; asset: RenderAsset; montage: Montage; forceCutout?: boolean; part?: { from: number; len: number } }> = ({
   clip,
   asset,
   montage,
   forceCutout,
-  window,
+  part,
 }) => {
-  const frame = useCurrentFrame();
+  const offset = part?.from ?? 0;
+  const frame = useCurrentFrame() + offset; // frame of the clip
   const { width: W, height: H, fps } = montage.settings;
   const effects = useGradeEffects(clip, asset, montage);
-  if (window && (frame < window[0] || frame >= window[1])) return null;
   const nw = asset.width ?? W;
   const nh = asset.height ?? H;
   const L = mediaLayout(clip, nw, nh, W, H);
@@ -107,7 +112,7 @@ const MediaClipView: React.FC<{ clip: MediaClip; asset: RenderAsset; montage: Mo
   // The grade is applied live (LUT on the GPU); the vignette is drawn over the footage only.
   const grade = effectiveGrade(clip, montage.settings, Boolean(asset.footage));
   // A cutout not computed yet: the clip shows as is meanwhile (the server is preparing it).
-  const piece = clip.cutout || forceCutout ? pieceFor(asset, clip, fps, frame) : undefined;
+  const piece = clip.cutout || forceCutout ? pieceFor(asset, clip, fps, frame, offset, part?.len ?? clip.duration) : undefined;
   const cutout = Boolean(piece);
   const k = W / 1080;
   const ow = (clip.outline?.width ?? 0) * k;
@@ -127,7 +132,7 @@ const MediaClipView: React.FC<{ clip: MediaClip; asset: RenderAsset; montage: Mo
       {asset.kind === "image" ? (
         <Img src={asset.url} style={style} effects={effects} />
       ) : piece ? (
-        <PieceVideo piece={piece} clip={clip} fps={fps} style={style} effects={effects} />
+        <PieceVideo piece={piece} clip={clip} srcAt0={clip.srcIn + (offset / fps) * clip.speed} fps={fps} style={style} effects={effects} />
       ) : (
         <Video src={asset.url} trimBefore={Math.round(clip.srcIn * fps)} playbackRate={clip.speed} muted style={style} effects={effects} />
       )}
@@ -139,17 +144,25 @@ const MediaClipView: React.FC<{ clip: MediaClip; asset: RenderAsset; montage: Mo
 };
 
 /**
- * A cut-out piece, placed so its frames line up with the source: it may start after the clip does.
- * Offset with the video's own `from`, not a `<Sequence layout="none">`: Remotion never premounts
- * those, so the piece would only start loading on its first frame and the player would stall there.
+ * A cut-out piece, placed so its frames line up with the source (`srcAt0`: the source time at the
+ * enclosing Sequence's first frame): it may start after that. Offset with the video's own `from`,
+ * not a `<Sequence layout="none">`: Remotion never premounts those, so the piece would only start
+ * loading on its first frame and the player would stall there.
  */
-const PieceVideo: React.FC<{ piece: NonNullable<RenderAsset["cutouts"]>[number]; clip: MediaClip; fps: number; style: React.CSSProperties; effects: ReturnType<typeof useGradeEffects> }> = ({ piece, clip, fps, style, effects }) => {
-  const lead = ((piece.start - clip.srcIn) * fps) / clip.speed; // timeline frames before the piece starts
+const PieceVideo: React.FC<{ piece: NonNullable<RenderAsset["cutouts"]>[number]; clip: MediaClip; srcAt0: number; fps: number; style: React.CSSProperties; effects: ReturnType<typeof useGradeEffects> }> = ({
+  piece,
+  clip,
+  srcAt0,
+  fps,
+  style,
+  effects,
+}) => {
+  const lead = ((piece.start - srcAt0) * fps) / clip.speed; // frames before the piece starts
   return (
     <Video
       src={piece.url}
       from={lead > 0.5 ? Math.round(lead) : 0}
-      trimBefore={Math.max(0, Math.round((clip.srcIn - piece.start) * fps))}
+      trimBefore={Math.max(0, Math.round((srcAt0 - piece.start) * fps))}
       playbackRate={clip.speed}
       muted
       style={style}
@@ -173,17 +186,21 @@ const placementOf = (m: Montage, assets: Record<string, RenderAsset>, g: Graphic
     return a?.subject && a.width && a.height ? { track: a.subject, width: a.width, height: a.height } : undefined;
   });
 
-/** The person of the main track, cut out, drawn over a `behind` graphic while it shows. */
+/**
+ * The person of the main track, cut out, drawn over a `behind` graphic while it shows. One Sequence
+ * per main clip, exactly over the graphic: premounted (2 s in the player), so the cutout video is
+ * loaded and sought before the graphic appears instead of stalling the player on its first frame.
+ */
 const BehindCutouts: React.FC<{ montage: Montage; assets: Record<string, RenderAsset>; g: GraphicClip }> = ({ montage, assets, g }) => (
   <>
     {mainClipsIn(montage, g.start, clipEnd(g)).map((mc) => {
       const a = assets[mc.assetId];
       if (!a?.cutouts?.length || a.kind !== "video") return null;
-      const from = Math.max(g.start, mc.start) - mc.start;
-      const to = Math.min(clipEnd(g), clipEnd(mc)) - mc.start;
+      const from = Math.max(g.start, mc.start);
+      const to = Math.min(clipEnd(g), clipEnd(mc));
       return (
-        <Sequence key={`behind-${g.id}-${mc.id}`} from={mc.start} durationInFrames={mc.duration} name={`cutout ${mc.label ?? mc.id}`}>
-          <MediaClipView clip={{ ...mc, transitionIn: undefined }} asset={a} montage={montage} forceCutout window={[from, to]} />
+        <Sequence key={`behind-${g.id}-${mc.id}`} from={from} durationInFrames={to - from} name={`cutout ${mc.label ?? mc.id}`}>
+          <MediaClipView clip={{ ...mc, transitionIn: undefined }} asset={a} montage={montage} forceCutout part={{ from: from - mc.start, len: to - from }} />
         </Sequence>
       );
     })}

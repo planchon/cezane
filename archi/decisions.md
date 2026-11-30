@@ -348,3 +348,13 @@ usage commercial, chargées à la demande (seules celles du montage). Le reel a 
 la prennent. BigText ajuste sa taille avec la chasse mesurée de chaque police. *Pourquoi* : une
 seule serif imposée (« je ne veux pas cette police »), et les titres « derrière moi » demandent des
 polices hautes et étroites.
+
+**D65 — Le détourage d'un texte derrière se charge avant le texte, en léger.** La personne détourée
+par-dessus un graphique `behind` est une Sequence calée sur le graphique, que le lecteur prépare 2 s
+avant comme les autres plans. Le lecteur lit des morceaux de détourage faits sur le proxy (540×960,
+juste les passages utiles) ; un détourage pleine résolution (celui d'un export, ou celui de tout un
+rush fait avant le 30 novembre) ne sert qu'en attendant et à l'export. *Pourquoi* : en 0.5.0, sur le
+2911, le lecteur se figeait ~1 s à l'arrivée de chaque titre « BUT » : la vidéo du détourage ne se
+montait qu'à la première image du titre, et c'était le détourage du rush entier (1440×2560, une image
+clé toutes les 4,3 s). Mesuré sur une copie du projet : 0,9–1 s de gel avant, aucun (≤ 110 ms)
+après.

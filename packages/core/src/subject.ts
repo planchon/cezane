@@ -1,5 +1,5 @@
 import type { SubjectTrack } from "./api";
-import type { MediaClip, Montage } from "./schema";
+import type { GraphicClip, MediaClip, Montage } from "./schema";
 import { clipEnd, mainTrack } from "./timeline";
 
 /** Where a media clip is drawn, in frame px. Shared by the renderer and the placement helpers. */
@@ -43,9 +43,9 @@ export type SubjectPlacement = {
   faceCx: number;
   bodyLeft: number;
   bodyRight: number;
-  /** The head fills more than ~35% of the frame height: text behind it would mostly disappear. */
+  /** The head fills more than ~35% of the frame height: the head hides much of a text behind it (for Claude to judge; the text still goes behind). */
   closeUp: boolean;
-  /** Text can go behind: not a close-up, and room above the head for the top of the letters. */
+  /** Room above the head for the top of the letters: a text without its own `y` is placed from the head. */
   usable: boolean;
 };
 
@@ -91,8 +91,23 @@ export function subjectPlacement(
     usable: false,
   };
   p.closeUp = p.faceBottom - p.headTop > 0.35;
-  p.usable = !p.closeUp && p.headTop >= 0.12;
+  p.usable = p.headTop >= 0.12;
   return p;
+}
+
+/** A source's subject track and size, as the renderer and the server have them. */
+export type SubjectSource = { track: SubjectTrack; width: number; height: number };
+
+/**
+ * Where the person of the main track stands under a `behind` graphic (the first main clip it
+ * overlaps). Undefined when that person has not been located yet.
+ */
+export function behindPlacement(m: Montage, g: Pick<GraphicClip, "start" | "duration">, subjectOf: (assetId: string) => SubjectSource | undefined): SubjectPlacement | undefined {
+  const end = g.start + g.duration;
+  const mc = mainClipsIn(m, g.start, end)[0];
+  const src = mc && subjectOf(mc.assetId);
+  if (!mc || !src) return undefined;
+  return subjectPlacement(src.track, mc, Math.max(g.start, mc.start), Math.min(end, clipEnd(mc)), { width: src.width, height: src.height }, m.settings);
 }
 
 /**

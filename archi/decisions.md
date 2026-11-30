@@ -13,7 +13,8 @@ optimise le temps de rendu (cache par segments) plutôt que de construire un lec
 *Écarté* : une preview temps réel façon Premiere, un projet à part entière.
 
 **D3 — L'interface sert à regarder et à commenter.** Je ne monte pas à la main ; l'UI montre ce
-que fait Claude et me permet de rester attentif.
+que fait Claude et me permet de rester attentif. *Révisée le 30 novembre par D62* : je règle
+moi-même les propriétés d'un clip.
 
 **D4 — Interface à la Figma, outil commentaire au centre.** Barre d'outils minimale ; épingles et
 zones sur les frames, plages sur la timeline ; versions comparables. *Les versions sont retirées le
@@ -311,3 +312,39 @@ texte ; Claude télécharge sa vidéo (`import url`, yt-dlp, juste l'extrait) ou
 me connecte une fois. *Pourquoi* : itérer vite sans passer par Médias. *Écarté* : garder l'image
 comme simple pièce jointe hors des médias, puis l'importer seulement si Claude la monte ; j'ai
 préféré tout ce qui est collé dans un dossier à part, visible dans Médias.
+
+**D62 — Je règle les propriétés d'un clip moi-même.** Le panneau Propriétés n'affiche plus le JSON
+du clip : il le rend modifiable. Titres : texte, police, graisse, taille, couleur, position, hauteur,
+« Derrière moi ». Sous-titres : style, police, couleur, position. Plans : cadrage, détourage,
+opacité, cadre, son, vitesse. Sans sélection, le panneau règle la police des titres du reel. Le
+formulaire d'un composant vient de son schéma (`catalog.ts`) : un nouveau composant a le sien sans
+code de plus. Le lecteur suit un curseur ou une police survolée en direct (`montage/live.ts`) ; le
+geste fini, une révision signée « user » (⌘Z l'annule), que Claude voit dans `overview`. Claude
+garde mes choix sauf si je lui demande, et refaire les sous-titres garde leur style, leur police et
+leur position. *Pourquoi* : le 30, sur le 2911, Claude ne pouvait pas changer la police des titres
+et la position se réglait en trois allers-retours ; ce sont des réglages, pas du montage. *Révise
+D3.*
+
+**D63 — « Derrière moi » passe toujours derrière.** Avec `behind: true`, le détourage de la
+personne est dessiné par-dessus le texte quel que soit le cadrage : plus de règle « gros plan =
+devant ». Sans `y` ni `size`, le texte se centre sur le haut des cheveux ; un `y` ou une `size`
+donnés sont gardés tels quels (un titre qui touche le haut, le pied derrière les cheveux).
+`overview` dit à Claude, pour chaque texte derrière, où sont le haut des cheveux et le visage, et
+prévient d'un gros plan. *Pourquoi* : le 30, sur le 2911 (selfie DJI, la tête prend 42 % de la
+hauteur), la règle des 35 % gardait les quatre titres « BUT » devant sans le dire ; Claude a tourné
+trois sessions en croyant le détourage actif. Ce qui marche ou pas en gros plan se juge sur l'image
+(D9 : à Claude et à moi, pas à un seuil). *Révise* le placement de tiktok.md.
+
+**D64 — 29 polices au choix.** Les titres (Title, BigText, TextPop, Counter) et les sous-titres
+prennent une police du catalogue `remotion/src/typefaces.ts`, en 7 familles : titres condensés
+(Anton, Bebas Neue, League Gothic, Oswald, Antonio), sans des créateurs (Montserrat, TikTok Sans,
+Poppins, Inter, Archivo Black), grotesk design (Bricolage Grotesque, Syne, Space Grotesk,
+Unbounded, Instrument Sans, Inter Tight), serif éditorial (Instrument Serif et son italique, DM
+Serif Display, Playfair Display, Gloock, Newsreader), fun (Bangers, Luckiest Guy, Dela Gothic One),
+manuscrit (Caveat, Permanent Marker), machine à écrire (Courier Prime, Space Mono). Choisies d'après
+ce que les créateurs TikTok / Reels et les designers utilisent fin 2026 ; Google Fonts, libres en
+usage commercial, chargées à la demande (seules celles du montage). Le reel a une police des titres
+(`settings.font`) que chaque titre peut changer ; elle ne refait que les segments des textes qui
+la prennent. BigText ajuste sa taille avec la chasse mesurée de chaque police. *Pourquoi* : une
+seule serif imposée (« je ne veux pas cette police »), et les titres « derrière moi » demandent des
+polices hautes et étroites.

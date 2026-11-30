@@ -5,6 +5,8 @@
 Un éditeur vidéo pour Mac piloté par Claude, pour créer des vidéos verticales rapidement. Tu donnes
 des rushes et des consignes, Claude monte avec des outils typés, tu regardes le montage en direct
 dans l'app et tu commentes directement dessus ; Claude corrige et tu vois le résultat tout de suite.
+Les réglages d'un clip (police parmi 29, couleur, taille, position, texte derrière toi…) se changent
+aussi à la main dans le panneau Propriétés.
 
 > Version de test (0.1). Mac Apple Silicon uniquement. L'app n'est pas notarisée par Apple : voir
 > [Premier lancement](#premier-lancement).

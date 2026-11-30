@@ -10,6 +10,7 @@ import { clock } from "../ui/format";
 import { Resizer, usePanelSize } from "../ui/Resizer";
 import { attempt } from "../ui/toast";
 import { commentAvatar, shotsOf } from "./clips";
+import { clearLive, settle, useLive, withLive } from "./live";
 import { Timeline } from "./Timeline";
 
 type Draft =
@@ -29,6 +30,13 @@ export function MontageView() {
   const dock = usePanelSize("timeline", 232, 160, () => Math.round(window.innerHeight * 0.6));
   // A new state comes with every job progress: the player only gets a new montage with a new revision.
   const montage = useMemo(() => state?.montage, [state?.montage.id, state?.revision, state?.montage.name]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The player shows the Properties panel's changes as they are made, before the server has them.
+  const live = useLive();
+  const shown = useMemo(() => (montage ? withLive(montage, live) : undefined), [montage, live]);
+  useEffect(() => {
+    if (state) settle(state.revision);
+  }, [state?.revision]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => clearLive, [montage?.id]);
   const stage = useRef<HTMLDivElement>(null);
   const player = useRef<PlayerRef>(null);
   const [box, setBox] = useState({ w: 400, h: 700 });
@@ -166,8 +174,8 @@ export function MontageView() {
   };
 
   const inputProps = useMemo<TimelineProps | undefined>(
-    () => (montage ? { montage, assets: preview?.assets ?? {}, luts: preview?.luts, audio: true } : undefined),
-    [montage, preview],
+    () => (shown ? { montage: shown, assets: preview?.assets ?? {}, luts: preview?.luts, audio: true } : undefined),
+    [shown, preview],
   );
 
   return (

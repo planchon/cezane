@@ -7,6 +7,9 @@ import { backgroundNames, colors } from "./theme";
 
 const RegionSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
 const Position = z.enum(["top", "center", "bottom"]);
+/** Font of a text component: an id of typefaces.ts; an unknown one keeps the component's font. */
+const Font = z.string().optional().describe("font id (see Fonts at the end of the catalog); default: the reel's title font, else the component's own");
+const Weight = z.number().int().optional().describe("100–900, snapped to the weights the font has (default: the font's title weight)");
 
 /** Accepts the style names used before the Studio look. */
 const legacyEnum = <T extends string>(values: readonly [T, ...T[]], legacy: Record<string, T>) =>
@@ -24,6 +27,8 @@ export const TitleSchema = z.object({
   y: z.number().optional().describe("vertical center 0..1, overrides position"),
   align: z.enum(["left", "center"]).optional().describe("default left, center for native"),
   color: z.string().optional(),
+  font: Font,
+  weight: Weight,
   size: z.number().default(104).describe("font size px at 1080 wide"),
   scrim: z.boolean().default(true).describe("soft dark gradient behind (plain style)"),
 });
@@ -34,6 +39,8 @@ export const TextPopSchema = z.object({
   position: Position.default("center"),
   color: z.string().default(colors.white),
   accent: z.string().default(colors.marker).describe("highlighter color"),
+  font: Font,
+  weight: Weight,
   size: z.number().default(96),
   y: z.number().optional().describe("vertical center 0..1, overrides position"),
 });
@@ -45,10 +52,11 @@ export const PlateSchema = z.object({
 export const BigTextSchema = z.object({
   text: z.string().default("WOW").describe("1–3 short words; \\n for a second line"),
   color: z.string().default(colors.white),
-  weight: z.number().int().default(700),
-  size: z.number().optional().describe("font size px at 1080 wide (default: fit the width)"),
+  font: Font,
+  weight: Weight,
+  size: z.number().optional().describe("font size px at 1080 wide, kept as given (default: fit the width)"),
   position: Position.default("top"),
-  y: z.number().optional().describe("vertical center 0..1 (default: placed from the person when behind)"),
+  y: z.number().optional().describe("vertical center 0..1, kept as given (default: placed from the person's head when behind)"),
 });
 
 export const CursorSchema = z.object({
@@ -80,6 +88,7 @@ export const CounterSchema = z.object({
   position: Position.default("center"),
   color: z.string().default(colors.white),
   accent: z.string().default(colors.white).describe("prefix/suffix color (same as color = muted tone)"),
+  font: Font,
 });
 
 export const EmojiSchema = z.object({
@@ -150,6 +159,7 @@ export const CaptionsSchema = z.object({
   style: CaptionStyle.default("clean"),
   position: Position.default("bottom"),
   color: z.string().optional(),
+  font: Font,
 });
 
 type Entry = {
@@ -166,7 +176,7 @@ export const catalog = {
   TextPop: { description: "Short line, words enter one by one; highlighter behind chosen words", schema: TextPopSchema, defaultDuration: 45 },
   Plate: { description: "Full-frame painted plate (Cézanne texture, blurred, grain) or flat background, for end and chapter cards", schema: PlateSchema, defaultDuration: 90 },
   BigText: {
-    description: "Giant word(s) filling the width. With clip behind:true it sits behind the person (auto-placed above the head or behind the chest; stays in front on close-ups)",
+    description: "Giant word(s) filling the width. With clip behind:true the person's cutout is drawn over it (any framing); without y/size it is centered on the top of the head",
     schema: BigTextSchema,
     defaultDuration: 60,
   },
@@ -208,6 +218,9 @@ export type ScreenshotShowcaseProps = z.infer<typeof ScreenshotShowcaseSchema>;
 export type WithDuration<T> = T & { duration: number; subject?: SubjectPlacement };
 
 export const isGraphic = (name: string): name is GraphicName => Object.hasOwn(catalog, name);
+
+/** Components that take a `font` (the reel's title font applies to them). */
+export const takesFont = (name: string): boolean => isGraphic(name) && "font" in catalog[name].schema.shape;
 
 /** Parses props with the component's schema (defaults applied). Returns null when they are invalid. */
 export function parseGraphicProps(name: string, props: unknown): Record<string, unknown> | null {

@@ -21,8 +21,8 @@ add_clip {track, clip}: clip = {type:"media", assetId, start, duration, srcIn?, 
 update_clip {id, set} (graphic props are merged; null removes a field/prop, e.g. {props:{zoom:null}}) · move_clip {id, start?, track?} · trim_clip {id, start?, end?} · split_clip {id, at}
 remove_clip {id, ripple?} · cut_range {start, end} (every track, closes the gap; music plays on, ends sooner) · insert_gap {at, frames}
 add_track {kind:"video"|"overlay"|"audio", role?:"broll"|"graphics"|"captions"|"music"|"voice"|"sfx", name?, index?} · update_track {track, set:{name,muted,hidden}} · remove_track {track}
-set_settings {set:{width,height,fps,background,grade:{lut,intensity?,vignette?}}} (grade = color look of all imported footage; LUTs: drame, film, provence, nuit, pastel, noir, or a .cube in the project luts/ folder; captures and generated images are not graded) · set_audio {set:{targetLufs, voice:"none"|"clean"|"podcast", duck, duckDb}}
-Tracks stack bottom→top; refer to them by id or name. Text behind the person: give the graphic behind:true (BigText or Title); it is placed from the person automatically and stays in front on close-ups (head > 35% of the frame). Green screen: use the green_screen tool.`;
+set_settings {set:{width,height,fps,background,font,grade:{lut,intensity?,vignette?}}} (font = the reel's title font, ids in \`graphics\`) (grade = color look of all imported footage; LUTs: drame, film, provence, nuit, pastel, noir, or a .cube in the project luts/ folder; captures and generated images are not graded) · set_audio {set:{targetLufs, voice:"none"|"clean"|"podcast", duck, duckDb}}
+Tracks stack bottom→top; refer to them by id or name. Text behind the person: give the graphic behind:true (BigText or Title); the person's cutout is drawn over it whatever the framing; without y/size it is placed from the head (overview gives the hair top and face of each behind graphic), a y or size given is kept. Green screen: use the green_screen tool.`;
 
 /**
  * One MCP server per request (stateless Streamable HTTP). It acts on the reel given as ?reel=<id>
@@ -275,12 +275,13 @@ function buildServer(app: Cezane, reelParam?: string, only?: string[]): McpServe
     "captions",
     {
       description:
-        "Create word-by-word captions from the transcript of the main track (replaces existing captions). Re-run after cutting. Styles: clean (default: serif, whole page shown, words go from 40% to white as they are said, no color change), native (TikTok Sans with stroke), pill (active word on a pill), box (page on a box, color = box color), caps (all-caps yellow word, dated: only when asked). Pages are one line of 2–4 words; bottom = y 0.65, set y≈0.45 when the lower half holds a screen or a cut-out person.",
+        "Create word-by-word captions from the transcript of the main track (replaces existing captions). Re-run after cutting. Styles: clean (default: serif, whole page shown, words go from 40% to white as they are said, no color change), native (TikTok Sans with stroke), pill (active word on a pill), box (page on a box, color = box color), caps (all-caps yellow word, dated: only when asked). Pages are one line of 2–4 words; bottom = y 0.65, set y≈0.45 when the lower half holds a screen or a cut-out person. What is not given (style, position, y, color, font) stays as the captions had it.",
       inputSchema: {
         style: z.enum(CAPTION_STYLES).optional(),
         position: z.enum(["top", "center", "bottom"]).optional(),
         y: z.number().min(0.1).max(0.9).optional(),
         color: z.string().optional(),
+        font: z.string().optional().describe("font id (see `graphics`) instead of the style's"),
         wordsPerPage: z.number().int().min(1).max(8).optional(),
       },
     },
@@ -288,7 +289,7 @@ function buildServer(app: Cezane, reelParam?: string, only?: string[]): McpServe
       await waitFor(mainAssets(), (a) => Boolean(a.derived.transcript));
       const { ops, words } = captionsOps(reel().montage, s.transcript, o);
       if (!words) return fail("no transcribed speech on the main track");
-      const r = reel().edit(ops, "claude", `sous-titres ${o.style ?? "clean"}`);
+      const r = reel().edit(ops, "claude", `sous-titres${o.style ? ` ${o.style}` : ""}`);
       app.changed();
       return text(`rev ${r.revision}: captions with ${words} words`);
     },
@@ -339,7 +340,9 @@ function buildServer(app: Cezane, reelParam?: string, only?: string[]): McpServe
 
   server.registerTool("graphics", { description: "Catalog of motion-design components usable in graphic clips, with their props.", annotations: readOnly }, async () => {
     const { graphicInfos } = (await import("@cezane/remotion/src/catalog.ts")) as { graphicInfos: () => { name: string; description: string; props: Record<string, string>; defaultDuration: number }[] };
-    return text(graphicInfos().map((g) => `${g.name} (${g.defaultDuration}f): ${g.description}\n  props: ${Object.entries(g.props).map(([k, v]) => `${k}: ${v}`).join("; ")}`).join("\n"));
+    const { typefacesDoc } = (await import("@cezane/remotion/src/typefaces.ts")) as { typefacesDoc: () => string };
+    const list = graphicInfos().map((g) => `${g.name} (${g.defaultDuration}f): ${g.description}\n  props: ${Object.entries(g.props).map(([k, v]) => `${k}: ${v}`).join("; ")}`);
+    return text(`${list.join("\n")}\nFonts (\`font\` of text graphics and captions clips; set_settings font = the reel's title font): ${typefacesDoc()}`);
   });
 
   server.registerTool(

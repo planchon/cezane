@@ -25,8 +25,17 @@ export const Settings = z.object({
   fps: z.number().int().default(30),
   background: z.string().default("#000000"),
   grade: Grade.optional(), // look of every imported footage clip (captures and generated images stay as they are)
+  font: z.string().optional(), // the reel's title font (an id of remotion/src/typefaces.ts): text graphics without their own font use it
 });
 export type Settings = z.infer<typeof Settings>;
+/**
+ * set_settings patch: the same fields without defaults, so changing one keeps the others
+ * (`Settings.partial()` filled the defaults in: setting a grade turned a 16:9 reel into 1080×1920).
+ * null removes the title font.
+ */
+export const SettingsPatch = z
+  .object({ width: z.number().int(), height: z.number().int(), fps: z.number().int(), background: z.string(), grade: Grade, font: z.string().nullable() })
+  .partial();
 
 // ───────────────────────── Assets ─────────────────────────
 
@@ -210,6 +219,7 @@ export const CaptionsClip = z.object({
   position: z.enum(["top", "center", "bottom"]).default("bottom"),
   y: z.number().optional(), // vertical center 0..1, overrides position
   color: z.string().optional(), // pill / box / caps accent
+  font: z.string().optional(), // a font of remotion/src/typefaces.ts instead of the style's
   words: z.array(CaptionWord),
 });
 export type CaptionsClip = z.infer<typeof CaptionsClip>;

@@ -68,13 +68,19 @@ function captureEvents(a: Asset): CaptureEvent[] | undefined {
   return doc.events;
 }
 
-/** The subject track of an asset, thinned to ~10 samples per second for the render props. */
-function subjectTrack(a: Asset): SubjectTrack | undefined {
+const subjectMemo = new Map<string, SubjectTrack>();
+/** The subject track of an asset, thinned to ~10 samples per second (render props, Claude's overview). */
+export function subjectTrack(a: Asset): SubjectTrack | undefined {
   const p = a.derived.subject && join(CACHE_DIR, a.hash, a.derived.subject);
   if (!p || !existsSync(p)) return undefined;
-  const doc = JSON.parse(readFileSync(p, "utf8")) as { fps: number; frames: number[][] };
-  const step = Math.max(1, Math.round(doc.fps / 10));
-  return { fps: doc.fps / step, frames: doc.frames.filter((_, i) => i % step === 0) };
+  const key = `${p}@${statSync(p).mtimeMs}`;
+  if (!subjectMemo.has(key)) {
+    const doc = JSON.parse(readFileSync(p, "utf8")) as { fps: number; frames: number[][] };
+    const step = Math.max(1, Math.round(doc.fps / 10));
+    for (const k of subjectMemo.keys()) if (k.startsWith(`${p}@`)) subjectMemo.delete(k);
+    subjectMemo.set(key, { fps: doc.fps / step, frames: doc.frames.filter((_, i) => i % step === 0) });
+  }
+  return subjectMemo.get(key);
 }
 
 export function fileUrl(env: Pick<RenderEnv, "baseUrl">, a: Asset, file: string | undefined): string | undefined {

@@ -95,7 +95,9 @@ export function segmentDescriptor(m: Montage, seg: FrameRange, ctx: SegmentConte
               zoom: mc.zoom ?? null,
             }))
           : null;
-        items.push({ ti, t: "graphic", comp: c.component, v: ctx.componentVersion(c.component), rel, dur: c.duration, props: c.props, behind });
+        // The reel's title font, for a graphic without its own (undefined otherwise: older keys stay the same).
+        const dfont = c.props.font == null ? m.settings.font : undefined;
+        items.push({ ti, t: "graphic", comp: c.component, v: ctx.componentVersion(c.component), rel, dur: c.duration, props: c.props, behind, dfont });
       } else {
         // Only the pages on screen during the segment matter, never the clip start.
         const pages = captionPages(c.words)
@@ -114,6 +116,7 @@ export function segmentDescriptor(m: Montage, seg: FrameRange, ctx: SegmentConte
             .filter((r) => r.start < seg.end && r.end > seg.start)
             .map((r) => [r.start - seg.start, r.end - seg.start]),
           color: c.color ?? null,
+          font: c.font,
           pages,
           v: ctx.componentVersion("Captions"),
           from: Math.max(c.start, seg.start) - seg.start,
@@ -122,7 +125,8 @@ export function segmentDescriptor(m: Montage, seg: FrameRange, ctx: SegmentConte
       }
     }
   });
-  return { len: seg.end - seg.start, s: m.settings, r: ctx.renderVersion, items };
+  // The reel's font only matters to the graphics that use it (dfont above), not to every segment.
+  return { len: seg.end - seg.start, s: { ...m.settings, font: undefined }, r: ctx.renderVersion, items };
 }
 
 /** JSON with sorted keys, so equal content always gives equal text. */

@@ -1,4 +1,5 @@
-import { type Asset, BED_DB, type ExportRecord, type Montage, musicMode, type Project } from "./schema";
+import { type Asset, BED_DB, type ExportRecord, type GraphicClip, type Montage, musicMode, type Project } from "./schema";
+import type { SubjectPlacement } from "./subject";
 import { clipEnd, montageDuration } from "./timeline";
 
 const sec = (f: number, fps: number) => `${(f / fps).toFixed(2)}s`;
@@ -17,8 +18,20 @@ export function assetLine(a: Asset): string {
   return `- ${a.id} "${a.name}" ${meta.join(" ")} (${a.provenance.type})`;
 }
 
-/** Compact text summary of a project for Claude: ids, timings. The comments it handles come in their dossiers. */
-export function overview(p: Project, m: Montage, exp: ExportRecord | undefined, revision: number): string {
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+
+/** Where the head is under a `behind` graphic, so Claude places the text knowingly. */
+function behindNote(at: SubjectPlacement | undefined): string {
+  if (!at) return "behind (person not located yet)";
+  const close = at.closeUp ? ", close-up: the head hides much of the text" : "";
+  return `behind (hair top ${pct(at.headTop)}, face ${pct(at.faceTop)}–${pct(at.faceBottom)} of the height${close})`;
+}
+
+/**
+ * Compact text summary of a project for Claude: ids, timings. The comments it handles come in their
+ * dossiers. `placement`: where the person stands under a `behind` graphic.
+ */
+export function overview(p: Project, m: Montage, exp: ExportRecord | undefined, revision: number, placement?: (g: GraphicClip) => SubjectPlacement | undefined): string {
   const fps = m.settings.fps;
   const lines: string[] = [];
   const dur = montageDuration(m);
@@ -29,6 +42,7 @@ export function overview(p: Project, m: Montage, exp: ExportRecord | undefined, 
   lines.push(`Audio: target ${m.audio.targetLufs} LUFS, voice=${m.audio.voice}, music=${musicInfo}`);
   const g = m.settings.grade;
   lines.push(g ? `Grade: ${g.lut} ${Math.round(g.intensity * 100)}%${g.vignette ? `, vignette ${Math.round(g.vignette * 100)}%` : ""}` : "Grade: none");
+  if (m.settings.font) lines.push(`Title font: ${m.settings.font} (text graphics without their own font)`);
   lines.push("", "Tracks (bottom→top), frames:");
   for (const t of m.tracks) {
     lines.push(`- ${t.id} ${t.kind}${t.role ? `/${t.role}` : ""} "${t.name}"${t.hidden ? " hidden" : ""}${t.muted ? " muted" : ""}`);
@@ -47,10 +61,11 @@ export function overview(p: Project, m: Montage, exp: ExportRecord | undefined, 
       } else if (c.type === "graphic") {
         // Props in full when short; long ones are cut, and `clips` gives them all (never edit blind).
         const props = JSON.stringify(c.props);
-        lines.push(`  ${c.id} ${c.component} ${span} ${props.length > PROPS_MAX ? `${props.slice(0, PROPS_MAX)}… (cut: \`clips\` gives all)` : props}`);
+        const behind = c.behind ? `${behindNote(placement?.(c))} ` : "";
+        lines.push(`  ${c.id} ${c.component} ${span} ${behind}${props.length > PROPS_MAX ? `${props.slice(0, PROPS_MAX)}… (cut: \`clips\` gives all)` : props}`);
       } else {
         const text = c.words.map((w) => w.text).join(" ");
-        lines.push(`  ${c.id} captions/${c.style} ${span} ${c.words.length} words "${text.slice(0, 60)}${text.length > 60 ? "…" : ""}"`);
+        lines.push(`  ${c.id} captions/${c.style}${c.font ? ` font ${c.font}` : ""} ${span} ${c.words.length} words "${text.slice(0, 60)}${text.length > 60 ? "…" : ""}"`);
       }
     }
   }

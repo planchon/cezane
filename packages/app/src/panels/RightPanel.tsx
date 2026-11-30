@@ -9,6 +9,7 @@ import { exportReel } from "../ui/actions";
 import { AttachmentStrip, Linked, PendingStrip, usePasted } from "../ui/attachments";
 import { openPermissions as openPermissionSettings } from "../ui/Permissions";
 import { ExportStatus } from "../ui/Pickers";
+import { ClipProps, ReelProps } from "./ClipProps";
 import { TextPanel } from "./TextPanel";
 import { Resizer, usePanelSize } from "../ui/Resizer";
 import { clock, pendingForClaude, shortTool, timecode } from "../ui/format";
@@ -516,10 +517,14 @@ function PropertiesPanel() {
   const { ui, state } = useApp();
   const montage = state?.montage;
   const sel = ui.selection;
-  if (!sel || !state)
+  if (!state) return null;
+  if (!sel)
     return (
-      <div className="empty" style={{ paddingTop: 12 }}>
-        Sélectionne un plan, un clip de la timeline ou un rush.
+      <div className="rp-body scroll">
+        {montage && <ReelProps montage={montage} />}
+        <div className="empty" style={{ paddingTop: 12 }}>
+          Sélectionne un clip de la timeline pour changer sa police, sa couleur, sa position…
+        </div>
       </div>
     );
   const fps = montage?.settings.fps ?? 30;
@@ -590,7 +595,6 @@ function PropertiesPanel() {
   const asset = c.type === "media" ? state.project.assets.find((a) => a.id === c.assetId) : undefined;
   const Icon = clipIcon(c, hit.track, asset);
   const tone = c.type === "graphic" ? "var(--p-600)" : claudeMade(asset) ? "var(--c-600)" : undefined;
-  const { id: _id, type: _t, start: _s, duration: _d, ...rest } = c as Record<string, unknown>;
   return (
     <div className="rp-body scroll">
       <div className="sec">
@@ -636,12 +640,7 @@ function PropertiesPanel() {
           )}
         </dl>
       </div>
-      <div className="sec last">
-        <div className="sh">Réglages</div>
-        <div className="pad">
-          <pre className="code">{JSON.stringify(c.type === "captions" ? { ...rest, words: `${c.words.length} mots` } : rest, null, 2)}</pre>
-        </div>
-      </div>
+      {montage && <ClipProps clip={c} montage={montage} />}
     </div>
   );
 }

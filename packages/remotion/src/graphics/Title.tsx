@@ -1,6 +1,6 @@
 import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
 import type { TitleProps, WithDuration } from "../catalog";
-import { fonts, serif, tracking } from "../fonts";
+import { fontFace, fonts, serif, tracking } from "../fonts";
 import { colors } from "../theme";
 import { blurIn, blurOut, ENTER, fadeOut, ramp, softShadow, STAGGER, unit, verticalCenter } from "../ui/anim";
 import { Label } from "../ui/Label";
@@ -20,6 +20,10 @@ export const Title: React.FC<WithDuration<TitleProps>> = (p) => {
   const color = p.color ?? (dark ? colors.ink : colors.white);
   const align = p.align ?? (native ? "center" : "left");
   const out = fadeOut(frame, p.duration, 9);
+  // A font of the catalog replaces the serif (and the TikTok blocks' font); the kicker stays mono.
+  const face = fontFace(p.font, p.weight);
+  const faceMuted = fontFace(p.font, p.weight, true);
+  const faceSub = fontFace(p.font, 400);
   const main = p.text.split("\n");
   const second = p.muted ? p.muted.split("\n") : [];
   const blockH = ((main.length + second.length) * size * (native ? 0.86 : 1)) / height;
@@ -34,7 +38,7 @@ export const Title: React.FC<WithDuration<TitleProps>> = (p) => {
     );
   };
   const line = (l: string, i: number, tone: "main" | "muted") => (
-    <div key={`${tone}${i}`} style={{ opacity: tone === "muted" ? (dark ? 0.55 : 0.72) : 1, fontStyle: tone === "muted" ? "italic" : "normal" }}>
+    <div key={`${tone}${i}`} style={{ opacity: tone === "muted" ? (dark ? 0.55 : 0.72) : 1, ...(face ? (tone === "muted" ? faceMuted : face) : { fontStyle: tone === "muted" ? "italic" : "normal" }) }}>
       {l.split(" ").filter(Boolean).map((w) => word(w, size))}
     </div>
   );
@@ -75,8 +79,9 @@ export const Title: React.FC<WithDuration<TitleProps>> = (p) => {
                   ...blurIn(ramp(frame, 2 + i * 3, ENTER), size),
                   background: colors.white,
                   color: "#111",
-                  fontFamily: fonts.native,
-                  fontWeight: 700,
+                  fontFamily: face?.fontFamily ?? fonts.native,
+                  fontWeight: face?.fontWeight ?? 700,
+                  fontStyle: face?.fontStyle,
                   fontSize: size * 0.72,
                   lineHeight: 1.12,
                   letterSpacing: "-0.01em",
@@ -90,7 +95,7 @@ export const Title: React.FC<WithDuration<TitleProps>> = (p) => {
             ))}
           </div>
         ) : (
-          <div style={{ ...serif(500), fontSize: size, lineHeight: 1.0, letterSpacing: tracking.display, color, textShadow: dark ? "none" : softShadow(size) }}>
+          <div style={{ ...(face ?? serif(p.weight ?? 500)), fontSize: size, lineHeight: 1.0, letterSpacing: face ? "-0.01em" : tracking.display, color, textShadow: dark ? "none" : softShadow(size) }}>
             {main.map((l, i) => line(l, i, "main"))}
             {second.map((l, i) => line(l, i, "muted"))}
           </div>
@@ -100,7 +105,7 @@ export const Title: React.FC<WithDuration<TitleProps>> = (p) => {
             style={{
               ...blurIn(ramp(frame, 3 + wi * STAGGER + 2, ENTER), size * 0.34),
               opacity: 0.85 * ramp(frame, 3 + wi * STAGGER + 2, ENTER),
-              ...serif(400, true),
+              ...(faceSub ?? serif(400, true)),
               fontSize: size * 0.34,
               lineHeight: 1.25,
               letterSpacing: tracking.text,

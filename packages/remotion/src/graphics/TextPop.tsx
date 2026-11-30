@@ -1,6 +1,6 @@
 import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
 import type { TextPopProps, WithDuration } from "../catalog";
-import { serif, tracking } from "../fonts";
+import { fontFace, serif, tracking } from "../fonts";
 import { colors } from "../theme";
 import { blurIn, blurOut, fadeOut, ramp, softShadow, unit, verticalCenter } from "../ui/anim";
 
@@ -16,6 +16,7 @@ export const TextPop: React.FC<WithDuration<TextPopProps>> = (p) => {
   const hl = new Set((p.highlight ?? "").split(/\s+/).map(norm).filter(Boolean));
   const words = p.text.split(/\s+/).filter(Boolean);
   const cy = p.y ?? verticalCenter(p.position);
+  const face = fontFace(p.font, p.weight);
   return (
     <AbsoluteFill style={blurOut(out, size)}>
       <div
@@ -30,10 +31,10 @@ export const TextPop: React.FC<WithDuration<TextPopProps>> = (p) => {
           justifyContent: "center",
           columnGap: size * 0.24,
           rowGap: size * 0.04,
-          ...serif(600),
+          ...(face ?? serif(p.weight ?? 600)),
           fontSize: size,
           lineHeight: 1.08,
-          letterSpacing: tracking.display,
+          letterSpacing: face ? "-0.01em" : tracking.display,
           color: p.color,
           textShadow: softShadow(size),
         }}

@@ -1,6 +1,6 @@
 import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
 import { captionPages, type CaptionStyle, type CaptionWord } from "@cezane/core";
-import { fonts, serif, tracking } from "../fonts";
+import { fontFace, fonts, serif, tracking } from "../fonts";
 import { colors, isLightColor } from "../theme";
 import { outline, ramp, softShadow, unit } from "../ui/anim";
 
@@ -10,6 +10,8 @@ type Props = {
   position: "top" | "center" | "bottom";
   y?: number;
   color?: string;
+  /** A font of the catalog instead of the style's (at the style's weight, or the nearest the font has). */
+  font?: string;
   duration: number;
   /** Ranges (clip frames) where a boxed cutout fills the lower frame: captions go just above it. */
   raises?: { start: number; end: number; y: number }[];
@@ -34,7 +36,7 @@ const tidy = (s: string, caps: boolean) => {
  * so a segment rendered alone matches the same frames of a full render.
  * Text stays inside x 120–960 (TikTok right rail) on one line of 2–4 words.
  */
-export const Captions: React.FC<Props> = ({ words, style, position, y, color, raises, screens }) => {
+export const Captions: React.FC<Props> = ({ words, style, position, y, color, font, raises, screens }) => {
   const frame = useCurrentFrame();
   const { width, height } = useVideoConfig();
   const k = unit(width, height);
@@ -129,6 +131,11 @@ export const Captions: React.FC<Props> = ({ words, style, position, y, color, ra
         : caps
           ? { fontFamily: fonts.sans, fontWeight: 800, letterSpacing: "-0.02em" }
           : { ...serif(600), letterSpacing: tracking.text, color: colors.white, opacity: pageIn, textShadow: `0 0 ${2 * k}px rgba(0,0,0,0.35), ${softShadow(size)}` };
+
+  // The chosen font replaces the style's, at the style's weight.
+  const styleWeight = style === "caps" ? 800 : style === "native" ? 700 : 600;
+  const face = fontFace(font, styleWeight);
+  if (face) Object.assign(container, face, { letterSpacing: "-0.01em" });
 
   // Over a busy screen, open styles get the native caption box behind them.
   const onScreen = (style === "clean" || style === "pill" || style === "native") && screens?.some((r) => frame >= r.start && frame < r.end);

@@ -8,6 +8,7 @@ import {
   MediaClip,
   Montage,
   Settings,
+  SettingsPatch,
   SourceSpan,
   TakesState,
   Track,
@@ -76,7 +77,7 @@ export const Op = z.discriminatedUnion("op", [
     groups: z.array(z.object({ note: z.string().optional(), takes: z.array(z.array(SourceSpan).min(1)).min(2) })),
     searched: z.array(z.string()).optional().describe("asset ids of the sources looked at"),
   }).describe("the repeated takes Claude found, in source seconds (replaces the previous groups)"),
-  z.object({ op: z.literal("set_settings"), set: Settings.partial() }),
+  z.object({ op: z.literal("set_settings"), set: SettingsPatch }),
   z.object({ op: z.literal("set_audio"), set: AudioPatch }),
 ]);
 export type Op = z.input<typeof Op>;
@@ -392,7 +393,10 @@ export function applyOps(input: Montage, ops: Op[], opts: { assetIds?: Set<strin
         break;
       }
       case "set_settings": {
-        m.settings = Settings.parse({ ...m.settings, ...op.set });
+        // null removes a field (the reel's title font).
+        const merged: Record<string, unknown> = { ...m.settings, ...op.set };
+        for (const k of Object.keys(merged)) if (merged[k] === null) delete merged[k];
+        m.settings = Settings.parse(merged);
         summary.push(`settings: ${JSON.stringify(op.set)}`);
         break;
       }

@@ -722,3 +722,33 @@ a.btn { text-decoration: none; cursor: default; }
 .src-time { position: absolute; right: 8px; bottom: 10px; color: #fff; font: 550 11px/16px var(--ui); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
 .src-label { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
 .src-text { color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* ───────── Properties panel: editable rows (D62) ───────── */
+.pp { display: grid; grid-template-columns: 76px 1fr; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px 0 16px; }
+.pp-l { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-c { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.pp-c > .field, .pp-c > select.field, .pp-c > .fp, .pp-c > .pp-seg, .pp-c > .pp-slider, .pp-c > .pp-color { flex: 1; min-width: 0; }
+.pp-c > textarea.field { padding-top: 4px; padding-bottom: 4px; }
+.pp-num { flex: none !important; width: 64px; }
+.pp-seg button { padding: 0 4px; }
+.pp-slider { display: flex; align-items: center; gap: 6px; }
+.pp-range { flex: 1; min-width: 0; width: auto; margin: 0; }
+.pp-val { width: 40px; text-align: right; color: var(--text-2); font-variant-numeric: tabular-nums; flex: none; }
+.pp-color { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 4px 0; }
+.swatch { width: 16px; height: 16px; border-radius: 3px; border: 0; padding: 0; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12); flex: none; position: relative; }
+.swatch.on { outline: 2px solid var(--b-500); outline-offset: 1px; }
+.swatch.pick { background: conic-gradient(#ff3b30, #ffcc00, #34c759, #0a84ff, #af52de, #ff3b30); overflow: hidden; cursor: pointer; }
+.swatch.pick input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.pp-hex { flex: 1 1 64px !important; min-width: 56px; font-variant-numeric: tabular-nums; }
+.fp { position: relative; }
+.fp-btn { display: flex; align-items: center; justify-content: space-between; gap: 4px; height: 28px; text-align: left; font-size: 13px; }
+.fp-btn svg.lucide { color: var(--icon-2); flex: none; }
+.fp-menu {
+  position: absolute; z-index: 30; top: 30px; left: 0; right: 0; max-height: 380px; overflow: auto; padding: 4px;
+  background: var(--bg); border-radius: var(--r-l); box-shadow: var(--e400);
+}
+.fp-g { height: 24px; display: flex; align-items: flex-end; padding: 0 8px 2px; color: var(--text-3); font-family: var(--ui); font-weight: 450; font-size: 11px; font-style: normal; }
+.fp-item { display: block; width: 100%; height: 30px; padding: 0 8px; border: 0; border-radius: var(--r-m); background: transparent; text-align: left; font-size: 17px; line-height: 30px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.fp-item:first-child { font-family: var(--ui); font-size: 11px; font-weight: 450; }
+.fp-item:hover { background: var(--bg-2); }
+.fp-item.on { background: var(--b-200); }

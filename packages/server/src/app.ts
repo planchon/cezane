@@ -9,6 +9,7 @@ import {
   type ExportRecord,
   type FrameRange,
   type GenerateRequest,
+  type GraphicClip,
   type Job,
   type MediaClip,
   type Montage,
@@ -20,6 +21,7 @@ import {
   type SessionChanges,
   type TextAction,
   applyOps,
+  behindPlacement,
   busOf,
   changedPassages,
   contentAnchorAt,
@@ -72,6 +74,7 @@ import {
   type RenderWorker,
   renderMontage,
   safeFileName,
+  subjectTrack,
   sha256,
   sha256File,
   still,
@@ -1188,7 +1191,13 @@ export class Cezane {
     const doc = textDoc(reel.montage, s.transcript, s.analysis);
     const open = takeGroups(doc, reel.montage.takes).filter((g) => g.status === "open" && !g.dismissed).length;
     const takes = open ? `\n\nRepeated takes: ${open} group(s) not chosen yet (\`takes\`). The user picks them in the Texte panel; don't cut them.` : "";
-    return overview(s.project, reel.montage, s.exports[reelId], reel.revision) + takes;
+    const placement = (g: GraphicClip) =>
+      behindPlacement(reel.montage, g, (id) => {
+        const a = s.asset(id);
+        const track = a && subjectTrack(a);
+        return track && a.width && a.height ? { track, width: a.width, height: a.height } : undefined;
+      });
+    return overview(s.project, reel.montage, s.exports[reelId], reel.revision, placement) + takes;
   }
 
   /**

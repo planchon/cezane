@@ -4,6 +4,7 @@ import { Audio, Video } from "@remotion/media";
 import { lut } from "@remotion/effects/lut";
 import {
   bedGainDb,
+  behindPlacement,
   blendCube,
   busOf,
   type CaptionsClip,
@@ -19,11 +20,10 @@ import {
   musicMode,
   BED_DB,
   type RenderAsset,
-  subjectPlacement,
   type SubjectPlacement,
   type TimelineProps,
 } from "@cezane/core";
-import { parseGraphicProps } from "./catalog";
+import { parseGraphicProps, takesFont } from "./catalog";
 import { AssetsContext, LutsContext, useLuts } from "./context";
 import { Captions } from "./graphics/Captions";
 import { graphics } from "./graphics";
@@ -158,20 +158,20 @@ const PieceVideo: React.FC<{ piece: NonNullable<RenderAsset["cutouts"]>[number];
   );
 };
 
-const GraphicClipView: React.FC<{ clip: GraphicClip; subject?: SubjectPlacement }> = ({ clip, subject }) => {
+/** A graphic with its props; a text component without its own font takes the reel's title font. */
+const GraphicClipView: React.FC<{ clip: GraphicClip; subject?: SubjectPlacement; font?: string }> = ({ clip, subject, font }) => {
   const Comp = graphics[clip.component as keyof typeof graphics];
-  const props = parseGraphicProps(clip.component, clip.props);
+  const props = parseGraphicProps(clip.component, font && clip.props.font == null && takesFont(clip.component) ? { ...clip.props, font } : clip.props);
   if (!Comp || !props) return null;
   return <Comp {...props} duration={clip.duration} subject={subject} />;
 };
 
-/** Where the person of the main track stands under a `behind` graphic (first main clip it overlaps). */
-function behindPlacement(m: Montage, assets: Record<string, RenderAsset>, g: GraphicClip): SubjectPlacement | undefined {
-  const mc = mainClipsIn(m, g.start, clipEnd(g))[0];
-  const a = mc && assets[mc.assetId];
-  if (!mc || !a?.subject || !a.width || !a.height) return undefined;
-  return subjectPlacement(a.subject, mc, Math.max(g.start, mc.start), Math.min(clipEnd(g), clipEnd(mc)), { width: a.width, height: a.height }, m.settings);
-}
+/** Where the person of the main track stands under a `behind` graphic, from the render assets. */
+const placementOf = (m: Montage, assets: Record<string, RenderAsset>, g: GraphicClip) =>
+  behindPlacement(m, g, (id) => {
+    const a = assets[id];
+    return a?.subject && a.width && a.height ? { track: a.subject, width: a.width, height: a.height } : undefined;
+  });
 
 /** The person of the main track, cut out, drawn over a `behind` graphic while it shows. */
 const BehindCutouts: React.FC<{ montage: Montage; assets: Record<string, RenderAsset>; g: GraphicClip }> = ({ montage, assets, g }) => (
@@ -197,6 +197,7 @@ const CaptionsClipView: React.FC<{ clip: CaptionsClip; montage: Montage }> = ({ 
     position={clip.position}
     y={clip.y}
     color={clip.color}
+    font={clip.font}
     duration={clip.duration}
     raises={captionRaises(montage).map((r) => ({ ...r, start: r.start - clip.start, end: r.end - clip.start }))}
     screens={screenRanges(montage).map((r) => ({ start: r.start - clip.start, end: r.end - clip.start }))}
@@ -260,10 +261,11 @@ export const TimelineView: React.FC<TimelineProps> = ({ montage, assets, luts, a
                 const asset = assets[clip.assetId];
                 if (asset && asset.kind !== "audio") body = <MediaClipView clip={clip} asset={asset} montage={montage} />;
               } else if (clip.type === "graphic") {
-                const subject = clip.behind ? behindPlacement(montage, assets, clip) : undefined;
-                body = <GraphicClipView clip={clip} subject={subject} />;
-                // Text behind a person only reads with headroom and no close-up; otherwise it stays in front.
-                if (clip.behind && subject?.usable)
+                const subject = clip.behind ? placementOf(montage, assets, clip) : undefined;
+                body = <GraphicClipView clip={clip} subject={subject} font={montage.settings.font} />;
+                // Behind the person, whatever the framing: their cutout is drawn over the graphic. On a
+                // close-up the head hides much of the text; that is for whoever placed it to judge.
+                if (clip.behind)
                   return (
                     <Fragment key={clip.id}>
                       <Sequence from={clip.start} durationInFrames={clip.duration} name={clip.label ?? clip.id}>

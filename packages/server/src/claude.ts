@@ -51,7 +51,8 @@ Style (TikTok codes, 1080x1920):
 - Keep text inside x 60–960 and y 250–1340: the TikTok UI covers the top, the bottom ~30% and the right rail.
 - Hook in the first 1–3 s: Title style "native" at y≈0.3, 4–12 words, sentence case, at most one emoji at the end, held until the next text beat.
 - Captions: style "clean" (default), one line of 2–4 words. Never emoji in captions, no per-word sound effects, no more than two colors. "caps" (all caps, yellow word) only when asked.
-- Text behind the person: BigText or Title with behind:true, 1–3 s, on medium shots; on close-ups it stays in front.
+- Text behind the person: BigText or Title with behind:true, 1–3 s. The person's cutout is always drawn over it, close-ups too; \`overview\` says where the hair top and the face are for each behind graphic. Without y/size the text is centered on the hair top; for a title touching the top of the frame, give y and size (kept as given) so its foot goes behind the hair, then check with one \`look\`.
+- Fonts: text graphics (Title, BigText, TextPop, Counter) take \`font\` (ids in \`graphics\`); captions clips take \`font\` too; set_settings {font} sets the reel's title font for every text graphic without its own. The user also changes fonts, colors and positions in the Properties panel: keep what they chose unless asked.
 - Green screen: green_screen tool, background change every 3–5 s.
 - Color: a montage grade (set_settings grade) gives footage a look; "drame" for dramatic, "film" for soft, "provence" for warm. Text and graphics are never graded.
 - Screenshots for docs/onboarding/help: ScreenshotShowcase with label + caption + muted, a Figma cursor on what to click, a loupe on small details.`;

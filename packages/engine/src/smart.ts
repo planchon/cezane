@@ -60,12 +60,19 @@ export function timelineWords(m: Montage, transcript: Lookup<Transcript>): Capti
   return out.sort((a, b) => a.start - b.start);
 }
 
-/** Captions clip built from the transcript: replaces the captions of the captions track. */
+/**
+ * Captions clip built from the transcript: replaces the captions of the captions track. The look
+ * not given (style, position, y, color, font) stays what the captions had (the user may have set
+ * it in the Properties panel).
+ */
 export function captionsOps(
   m: Montage,
   transcript: Lookup<Transcript>,
-  o: { style?: CaptionStyle; position?: "top" | "center" | "bottom"; y?: number; color?: string; wordsPerPage?: number; maxChars?: number; track?: string } = {},
+  given: { style?: CaptionStyle; position?: "top" | "center" | "bottom"; y?: number; color?: string; font?: string; wordsPerPage?: number; maxChars?: number; track?: string } = {},
 ): { ops: Op[]; words: number } {
+  const track = given.track ?? m.tracks.find((t) => t.role === "captions")?.id ?? "t_caps";
+  const before = m.tracks.find((t) => t.id === track)?.clips.find((c) => c.type === "captions");
+  const o = before?.type === "captions" ? { style: before.style, position: before.position, y: before.y, color: before.color, font: before.font, ...stripUndefined(given) } : given;
   // TikTok codes: 2–4 words, one line. A page also breaks on a pause or the end of a sentence.
   const per = o.wordsPerPage ?? 3;
   const maxChars = o.maxChars ?? (o.style === "caps" ? 16 : 22);
@@ -85,15 +92,16 @@ export function captionsOps(
     count++;
     chars += (chars ? 1 : 0) + len;
   });
-  const track = o.track ?? m.tracks.find((t) => t.role === "captions")?.id ?? "t_caps";
   const ops: Op[] = [];
   if (!m.tracks.some((t) => t.id === track)) ops.push({ op: "add_track", kind: "overlay", role: "captions", name: "Captions", id: track });
   for (const t of m.tracks) for (const c of t.clips) if (c.type === "captions" && t.id === track) ops.push({ op: "remove_clip", id: c.id });
   const dur = montageDuration(m);
   if (words.length && dur > 0)
-    ops.push({ op: "add_clip", track, clip: { type: "captions", start: 0, duration: dur, style: o.style ?? "clean", position: o.position ?? "bottom", y: o.y, color: o.color, words } });
+    ops.push({ op: "add_clip", track, clip: { type: "captions", start: 0, duration: dur, style: o.style ?? "clean", position: o.position ?? "bottom", y: o.y, color: o.color, font: o.font, words } });
   return { ops, words: words.length };
 }
+
+const stripUndefined = <T extends object>(o: T): Partial<T> => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
 
 /** Compact timestamped transcript: one line per phrase. `frames` prefixes timeline frames. */
 export function transcriptLines(words: { text: string; start: number; end: number }[], unit: "s" | "f", fps = 30): string {

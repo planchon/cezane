@@ -30,7 +30,7 @@ curl -fsSL https://raw.githubusercontent.com/planchon/cezane/main/install.sh | b
 installe les outils :
 
 ```sh
-brew install ffmpeg whisper-cpp
+brew install ffmpeg whisper-cpp yt-dlp
 curl -fsSL https://claude.ai/install.sh | bash   # Claude Code, puis lance `claude` pour te connecter
 ```
 
@@ -49,11 +49,12 @@ xattr -dr com.apple.quarantine /Applications/Cezane.app
 Le script d'installation fait déjà cette étape.
 
 Au premier lancement, la carte « Préparer Cezane » de l'accueil liste ce qui manque. Elle télécharge
-aussi le modèle de transcription (574 Mo). Codex CLI, Google Chrome et Xcode sont optionnels : ils
-ajoutent la génération d'images, les captures web et les captures du simulateur iOS.
+aussi le modèle de transcription (574 Mo). Codex CLI, Google Chrome, Xcode et yt-dlp sont optionnels :
+ils ajoutent la génération d'images, les captures web, les captures du simulateur iOS et les vidéos
+des liens collés dans un commentaire.
 
 Tes projets sont des dossiers Finder dans `~/Cezane/Projets/<nom>/` (Rushes, Générés, Captures,
-Exports). Pour désinstaller, supprime `/Applications/Cezane.app`, et `~/Cezane` si tu veux aussi
+Collés, Exports). Pour désinstaller, supprime `/Applications/Cezane.app`, et `~/Cezane` si tu veux aussi
 effacer les projets.
 
 ## Développer

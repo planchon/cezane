@@ -1,8 +1,8 @@
 #!/bin/bash
 # Installe ou met à jour Cezane (Mac Apple Silicon) :
 #   curl -fsSL https://raw.githubusercontent.com/planchon/cezane/main/install.sh | bash
-# Télécharge la dernière release dans /Applications, puis installe ffmpeg et whisper-cpp avec
-# Homebrew s'ils manquent. Variables : CEZANE_INSTALL_DIR (défaut /Applications), CEZANE_VERSION
+# Télécharge la dernière release dans /Applications, puis installe ffmpeg, whisper-cpp et yt-dlp
+# avec Homebrew s'ils manquent. Variables : CEZANE_INSTALL_DIR (défaut /Applications), CEZANE_VERSION
 # (ex. v0.1.0, défaut la dernière), CEZANE_NO_DEPS=1 pour ne rien installer avec Homebrew.
 set -euo pipefail
 
@@ -49,12 +49,13 @@ main() {
       missing=()
       "$brew_bin" list --formula ffmpeg >/dev/null 2>&1 || missing+=(ffmpeg)
       "$brew_bin" list --formula whisper-cpp >/dev/null 2>&1 || missing+=(whisper-cpp)
+      "$brew_bin" list --formula yt-dlp >/dev/null 2>&1 || missing+=(yt-dlp)
       if [ ${#missing[@]} -gt 0 ]; then
         say "Installation avec Homebrew : ${missing[*]}"
         "$brew_bin" install "${missing[@]}" </dev/null
       fi
     else
-      say "Homebrew est absent. Installe-le (https://brew.sh), puis : brew install ffmpeg whisper-cpp"
+      say "Homebrew est absent. Installe-le (https://brew.sh), puis : brew install ffmpeg whisper-cpp yt-dlp"
     fi
   fi
 

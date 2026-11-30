@@ -50,6 +50,7 @@ import {
   counterName,
   cutoutPieces,
   cutoutPiece,
+  downloadVideo,
   ensureFullRes,
   ensureProxy,
   ensureVoice,
@@ -62,6 +63,7 @@ import {
   lutHash,
   lutPath,
   nfc,
+  openLoginWindow,
   probe,
   promptSlug,
   RenderLog,
@@ -87,7 +89,7 @@ import { checkAssets, classifyFailure, clipsUsing, exportLogPath, missingMessage
 import { Jobs, type Scheduler } from "./jobs";
 import { fileNameFor, folderFor, linkOrCopy, readableName, reelSlug } from "./layout";
 import { FolderSync } from "./library";
-import { commentDossier } from "./mcp";
+import { attachmentsDossier, commentDossier, type Dossier } from "./mcp";
 import { reelSummaries } from "./reels";
 import { type Conversation, now, type ProjectStore } from "./store";
 import { FolderWatcher } from "./watcher";
@@ -102,7 +104,7 @@ type Listener = (e: ServerEvent) => void;
 /** An editing session with Claude ends after this long without a send. */
 const SESSION_GAP_MS = 60 * 60_000;
 
-type Send = { instruction: string; task: string; request?: string; reelId: string; commentIds: string[]; look?: { frame: number; clipId?: string } };
+type Send = { instruction: string; task: string; request?: string; reelId: string; commentIds: string[]; look?: { frame: number; clipId?: string }; attachments?: string[] };
 type PermissionWaiter = { resolve: (r: { allow: boolean; message?: string }) => void; always?: { rules: string[]; example?: string } };
 
 /** What a project shares with the others: the HTTP port, the job scheduler, the render worker. */
@@ -126,8 +128,12 @@ export type CaptureRequest = {
   fullPage?: boolean;
   seconds?: number;
   actions?: WebAction[];
+  element?: string; // web screenshot of this element only (a post: "article")
   name?: string; // file name in Captures/ (default: from the URL, `rewind-codes-01.png`)
 };
+
+/** File extension of a pasted image without a name (a clipboard image is "image.png"). */
+const IMAGE_EXT: Record<string, string> = { "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif", "image/heic": ".heic", "image/avif": ".avif" };
 
 /** Everything the HTTP API and the MCP tools act on, for one project. */
 export class Cezane {
@@ -496,7 +502,7 @@ export class Cezane {
       const ext = mode === "video" ? (o.target === "web" ? ".webm" : ".mov") : ".png";
       mkdirSync(s.path(".cezane/tmp"), { recursive: true });
       const tmp = s.path(".cezane/tmp", `capture-${newId("c")}${ext}`);
-      if (o.target === "web") await captureWeb({ url: o.url!, out: tmp, width: o.width, height: o.height, fullPage: o.fullPage, actions: o.actions });
+      if (o.target === "web") await captureWeb({ url: o.url!, out: tmp, width: o.width, height: o.height, fullPage: o.fullPage, actions: o.actions, element: o.element });
       else await captureIos({ out: tmp, seconds: o.seconds });
       const target = o.url ?? "simulator";
       const dir = s.path(FOLDERS.captures);
@@ -511,6 +517,86 @@ export class Cezane {
       return { assetId: a!.id };
     });
   }
+
+  // ───── pasted: comments and the Claude tab ─────
+
+  /**
+   * What the user pasted or dropped into a comment or the Claude tab, as assets in Collés/:
+   * uploaded files (a clipboard image) and Finder files by path (hard-linked: no copy).
+   */
+  async paste(files: File[], paths: string[]): Promise<Asset[]> {
+    const s = this.store;
+    const dir = s.path(FOLDERS.pasted);
+    mkdirSync(dir, { recursive: true });
+    const out: Asset[] = [];
+    for (const f of files) {
+      const raw = f.name || "";
+      const ext = extname(raw).toLowerCase() || IMAGE_EXT[f.type] || ".png";
+      const stem = basename(raw, extname(raw));
+      // A clipboard image is "image.png": it becomes colle-01.png.
+      const clipboard = !readableName(stem);
+      const name = clipboard ? counterName(dir, "colle", ext) : uniqueName(dir, `${safeFileName(stem)}${ext}`);
+      const rel = `${FOLDERS.pasted}/${name}`;
+      this.claim(rel);
+      await Bun.write(s.path(rel), f);
+      const [a] = await this.importFiles([s.path(rel)], { type: "pasted", from: clipboard ? "clipboard" : "file", target: clipboard ? name : raw }, { name: basename(name, ext) });
+      // The same image pasted again: the asset already exists, the new copy goes.
+      if (a && a.file !== rel) rmSync(s.path(rel), { force: true });
+      if (a) out.push(a);
+    }
+    for (const p of paths) out.push(...(await this.importFiles([p], { type: "pasted", from: "file", target: basename(p) })));
+    return out;
+  }
+
+  /**
+   * Pasted assets nothing needs any more (no comment, montage or canvas uses them): their file in
+   * Collés/ and the asset go, once their import is over. Called when a comment not sent yet loses
+   * an attachment or is deleted.
+   */
+  async discardPasted(ids: string[]) {
+    const s = this.store;
+    if (!ids.length) return;
+    await Promise.all(ids.map((id) => this.waitIngest(id)));
+    const usage = s.usage();
+    const gone = ids.filter((id) => {
+      const a = s.asset(id);
+      // Only a file of Collés/: one dropped from Rushes/ stays where it is.
+      return a?.provenance.type === "pasted" && nfc(a.file).startsWith(`${nfc(FOLDERS.pasted)}/`) && !usage.get(id)?.length && !s.comments.some((c) => c.attachments?.includes(id));
+    });
+    if (!gone.length) return;
+    for (const id of gone) rmSync(s.path(s.asset(id)!.file), { force: true });
+    s.moveToTrash(gone);
+    this.changed();
+    this.changedFiles();
+  }
+
+  /**
+   * Downloads the video of a link (a post, YouTube, TikTok…) into Collés/ with yt-dlp, only
+   * [from, to) seconds when given, with the cookies of Cezane's Chrome profile.
+   */
+  download(o: { url: string; from?: number; to?: number; name?: string }): Promise<Job> {
+    const s = this.store;
+    return this.jobs.add("download", `Téléchargement ${o.url}`, async () => {
+      const tmp = s.path(".cezane/tmp", `dl-${newId("d")}`);
+      try {
+        const { file, title } = await downloadVideo({ url: o.url, dir: tmp, from: o.from, to: o.to });
+        const [a] = await this.importFiles([file], { type: "pasted", from: "link", target: o.url }, { name: readableName(o.name) ? o.name : title });
+        return { assetId: a!.id };
+      } finally {
+        rmSync(tmp, { recursive: true, force: true });
+      }
+    });
+  }
+
+  /**
+   * Opens Cezane's Chrome profile so the user signs in to sites (X, Instagram, LinkedIn…). It goes
+   * through the capture queue (the profile can only be open once) and ends when the window closes.
+   */
+  openLogin(): Promise<Job> {
+    this.login ??= this.jobs.add("capture", "Connexion aux sites", () => openLoginWindow()).finally(() => (this.login = undefined));
+    return this.login;
+  }
+  private login?: Promise<Job>;
 
   // ───── the player, preparation, export ─────
 
@@ -922,7 +1008,7 @@ export class Cezane {
 
   // ───── comments ─────
 
-  addComment(anchor: Anchor, text: string, snapshotDataUrl?: string): Comment {
+  addComment(anchor: Anchor, text: string, snapshotDataUrl?: string, attachments?: string[]): Comment {
     const s = this.store;
     if (anchor.kind === "montage") {
       // The comment is made on the montage as it is now (there are no versions): its revision and what is under it.
@@ -946,6 +1032,7 @@ export class Cezane {
       anchor,
       text,
       snapshot,
+      attachments: this.knownAssets(attachments),
       createdAt: now(),
     };
     s.comments.push(c);
@@ -954,6 +1041,12 @@ export class Cezane {
     // No capture from the app: the server renders the exact frame of the montage (in the background).
     if (!snapshot && anchor.kind === "montage" && anchor.frame < montageDuration(s.reel(s.reelOf(anchor.montageId)).montage)) void this.renderSnapshot(c).catch((e) => console.error(`[comment] ${c.id} snapshot: ${e instanceof Error ? e.message : e}`));
     return c;
+  }
+
+  /** The ids among `ids` that are assets of the project (undefined when none). */
+  knownAssets(ids?: string[]): string[] | undefined {
+    const known = [...new Set(ids ?? [])].filter((id) => this.store.asset(id));
+    return known.length ? known : undefined;
   }
 
   /** The frame a montage comment points at, rendered as it was when the comment was made. */
@@ -1119,7 +1212,7 @@ export class Cezane {
         ...(words.length ? [`Speech there: ${transcriptLines(words, "f", fps)}`] : []),
       );
     }
-    if (dossier) parts.push("", "Comment dossiers (the same as `comment_context`):", dossier);
+    if (dossier) parts.push("", send.commentIds.length ? "Comment dossiers (the same as `comment_context`):" : "Attached by the user (assets in Collés/, images below):", dossier);
     // A new editing session: the project as it is now (the memory, in the system prompt, carries the rest).
     if (!conv) parts.push("", "Project summary (the same as `overview`):", this.projectSummary(send.reelId));
     return parts.join("\n");
@@ -1144,20 +1237,21 @@ export class Cezane {
 
   /**
    * Starts a send in the reel's conversation (a new one if there is none). The comment dossiers come
-   * with the message (their snapshots as one image), so Claude starts working at once.
+   * with the message (their snapshots as one image, each attachment as an image), so Claude starts
+   * working at once.
    */
   private startClaude(send: Send) {
     const s = this.store;
     const reel = s.reel(send.reelId);
     const conv = this.editingSession(reel.id);
     const resume = Boolean(conv);
-    const start = (dossier?: { text: string; image?: string }) => {
+    const start = (dossier?: Dossier) => {
       try {
         const text = this.message(send, conv, dossier?.text);
         const id = conv?.sessionId ?? newConversationId();
         // Before the start: its first event already goes to this session's activity.
         if (this.session) this.session.conversationId = id;
-        this.claude.start({ text, images: dossier?.image ? [dossier.image] : undefined }, send.task, {
+        this.claude.start({ text, images: dossier?.images.length ? dossier.images.map((i) => i.data) : undefined }, send.task, {
           model: s.project.settings.claudeModel,
           mcpUrl: this.mcpUrl(reel.id),
           conversation: { id, resume },
@@ -1177,9 +1271,9 @@ export class Cezane {
         throw e;
       }
     };
-    if (!send.commentIds.length) return start();
-    // Reserved now (the UI shows Claude working); the dossier image takes an ffmpeg call.
-    void commentDossier(this, send.reelId, send.commentIds)
+    if (!send.commentIds.length && !send.attachments?.length) return start();
+    // Reserved now (the UI shows Claude working); the dossier images take ffmpeg calls.
+    void (send.commentIds.length ? commentDossier(this, send.reelId, send.commentIds) : attachmentsDossier(this, send.attachments!))
       .catch((e) => {
         console.error(`[claude] dossier: ${e instanceof Error ? e.message : e}`);
         return undefined;
@@ -1194,11 +1288,11 @@ export class Cezane {
   }
 
   /** An instruction typed in the Claude tab, with where the user is in the montage (playhead, selected clip). */
-  ask(text: string, look?: { frame: number; clipId?: string }) {
+  ask(text: string, look?: { frame: number; clipId?: string }, attachments?: string[]) {
     if (this.claude.running || this.session) throw new Error("Claude is already working");
     const reel = this.store.reel();
     const task = text.slice(0, 80);
-    const send: Send = { instruction: text, task, request: text, reelId: reel.id, commentIds: [], look };
+    const send: Send = { instruction: text, task, request: text, reelId: reel.id, commentIds: [], look, attachments: this.knownAssets(attachments) };
     this.session = { montageId: reel.id, comments: [], fromRevision: reel.revision, task, send };
     this.startClaude(send);
     this.changed();

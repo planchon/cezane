@@ -6,6 +6,7 @@ export * from "./render";
 export * from "./worker";
 export * from "./cutout";
 export * from "./capture";
+export * from "./download";
 export * from "./generate";
 export * from "./smart";
 export * from "./grade";

@@ -105,6 +105,16 @@ export async function uploadFiles(files: File[]): Promise<Asset[]> {
   return api<Asset[]>("POST", "/api/upload", fd);
 }
 
+/** Pasted or dropped into a comment or the Claude tab: into Collés/ (Finder files by path, linked; the rest uploaded). */
+export async function pasteFiles(items: { file: File; path?: string }[]): Promise<Asset[]> {
+  const fd = new FormData();
+  for (const i of items) {
+    if (i.path) fd.append("path", i.path);
+    else fd.append("file", i.file, i.file.name);
+  }
+  return api<Asset[]>("POST", "/api/paste", fd);
+}
+
 const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/");
 export const fileUrl = (rel: string) => (isMock && rel.startsWith("mock/") ? `/mock-media/${enc(rel.slice(5))}` : scopedPath(`/files/project/${enc(rel)}`));
 export const cacheUrl = (hash: string, file: string) =>

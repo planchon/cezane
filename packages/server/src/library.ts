@@ -116,7 +116,7 @@ export class FolderSync {
       const folder = f.rel.split("/")[0];
       const abs = s.path(f.rel);
       await app
-        .importFiles([abs], folder === "Captures" ? { type: "capture", source: "finder", target: basename(f.rel) } : { type: "import", path: abs })
+        .importFiles([abs], folder === "Captures" ? { type: "capture", source: "finder", target: basename(f.rel) } : nfc(folder ?? "") === "Collés" ? { type: "pasted", from: "finder", target: basename(f.rel) } : { type: "import", path: abs })
         .catch((e) => console.error(`[watch] import ${f.rel}: ${e instanceof Error ? e.message : e}`));
     }
 
@@ -228,6 +228,7 @@ export function projectFiles(app: Cezane): FilesListing {
           references: p.inputs.map((id) => ({ assetId: id, name: byId.get(id)?.name, path: byId.get(id)?.file })),
         };
       if (p.type === "capture") out.capture = { source: p.source, target: p.target };
+      if (p.type === "pasted") out.pasted = { from: p.from, target: p.target };
     } else {
       const v = byExport.get(key(rel));
       if (v) {

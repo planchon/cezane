@@ -9,12 +9,13 @@ export const FOLDERS = {
   rushes: "Rushes", // imported footage, original file names
   generated: "Générés", // AI generations, `<prompt-slug>-01.png`
   captures: "Captures", // simulator and web captures
+  pasted: "Collés", // images and files pasted into comments, videos downloaded from a pasted link
   exports: "Exports", // the export of each reel, `<reel-slug>.mp4` (written over at each export)
 } as const;
 export type MediaFolder = (typeof FOLDERS)[keyof typeof FOLDERS];
 /** Folders the watcher follows: files added there from the Finder become assets. */
-export const WATCHED_FOLDERS: MediaFolder[] = [FOLDERS.rushes, FOLDERS.generated, FOLDERS.captures];
-export const ALL_FOLDERS: MediaFolder[] = [FOLDERS.rushes, FOLDERS.generated, FOLDERS.captures, FOLDERS.exports];
+export const WATCHED_FOLDERS: MediaFolder[] = [FOLDERS.rushes, FOLDERS.generated, FOLDERS.captures, FOLDERS.pasted];
+export const ALL_FOLDERS: MediaFolder[] = [FOLDERS.rushes, FOLDERS.generated, FOLDERS.captures, FOLDERS.pasted, FOLDERS.exports];
 
 const VIDEO = new Set([".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".mts", ".m2ts", ".3gp", ".hevc"]);
 const IMAGE = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".heif", ".tif", ".tiff", ".bmp", ".avif"]);

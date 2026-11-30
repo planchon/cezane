@@ -119,7 +119,8 @@ Peu d'outils, avec des descriptions courtes.
 | `captions` | crée les sous-titres depuis le transcript, dans un style donné (déterministe) |
 | `audio_cleanup` | applique un preset de traitement voix/musique (déterministe) |
 | `graphics` | catalogue des composants de motion design ; écriture d'un composant propre au projet, vérifié par un rendu d'image |
-| `import` | importe des fichiers et lance leur ingestion |
+| `import` | importe des fichiers et lance leur ingestion ; avec `url`, télécharge la vidéo d'un lien (yt-dlp) dans `Collés/`, seulement `from`–`to` si donnés |
+| `capture` | capture d'écran ou enregistrement d'une page web (profil Chrome de Cezane ; `element` pour un post seul) ou du simulateur, dans `Captures/` |
 | `render` | lance l'export, seulement quand je le demande |
 | `resolve` | clôt un commentaire traité avec une note d'une ligne ; `done:false` me le renvoie avec la raison |
 | `memory` | ajoute ou retire des lignes de la mémoire, du projet ou globale |

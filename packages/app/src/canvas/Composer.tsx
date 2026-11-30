@@ -272,7 +272,7 @@ export function Composer({ editor, models }: { editor: Editor; models: ModelInfo
   );
 }
 
-const PICK_FOLDERS = ["Générés", "Rushes", "Captures"] as const;
+const PICK_FOLDERS = ["Générés", "Rushes", "Captures", "Collés"] as const;
 
 /**
  * "1 référence": the files the next generation starts from. The menu lists them, adds the canvas

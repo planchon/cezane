@@ -30,7 +30,7 @@ export function writeAtomic(path: string, text: string) {
 
 /** Where an asset's file belongs. */
 export function folderFor(p: Provenance): MediaFolder {
-  return p.type === "generated" ? FOLDERS.generated : p.type === "capture" ? FOLDERS.captures : FOLDERS.rushes;
+  return p.type === "generated" ? FOLDERS.generated : p.type === "capture" ? FOLDERS.captures : p.type === "pasted" ? FOLDERS.pasted : FOLDERS.rushes;
 }
 
 /** False for names nobody can read: content hashes, internal ids ("capture-c_676rrb", "u_x1y2z3-…"). */
@@ -57,6 +57,10 @@ export function fileNameFor(a: { name?: string; provenance: Provenance }, ext: s
   if (p.type === "capture") {
     if (readableName(a.name)) return uniqueName(dir, `${a.name}${e}`, reserved);
     return counterName(dir, captureSlug(p.target), e, reserved);
+  }
+  if (p.type === "pasted") {
+    if (readableName(a.name)) return uniqueName(dir, `${safeFileName(a.name)}${e}`, reserved);
+    return counterName(dir, p.from === "link" ? captureSlug(p.target) : "colle", e, reserved);
   }
   const orig = originalName(p.path);
   const oext = extname(orig);

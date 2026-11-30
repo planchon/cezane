@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join, normalize, resolve, sep } from "node:path";
+import { isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { Anchor, CanvasDoc, type GenerateRequest, newId, type Op, type PermissionsPatch, type ProjectsEvent, type ServerEvent, TextActionSchema } from "@cezane/core";
 import { CACHE_DIR, LIBRARY_DIR, listModels, REPO_DIR } from "@cezane/engine";
 import type { CaptureRequest, Cezane } from "./app";
@@ -123,9 +123,9 @@ const projectRoutes: ProjectRoute[] = [
       "POST",
       /^\/api\/claude\/ask$/,
       async (req, _m, app) => {
-        const b = (await req.json()) as { text: string; frame?: number; clipId?: string };
+        const b = (await req.json()) as { text: string; frame?: number; clipId?: string; attachments?: string[] };
         if (!b.text?.trim()) return bad("text required");
-        app.ask(b.text, typeof b.frame === "number" ? { frame: Math.max(0, Math.round(b.frame)), clipId: b.clipId || undefined } : undefined);
+        app.ask(b.text, typeof b.frame === "number" ? { frame: Math.max(0, Math.round(b.frame)), clipId: b.clipId || undefined } : undefined, b.attachments);
         return json({ ok: true });
       },
     ],
@@ -153,23 +153,26 @@ const projectRoutes: ProjectRoute[] = [
       "POST",
       /^\/api\/comments$/,
       async (req, _m, app) => {
-        const b = (await req.json()) as { anchor: unknown; text: string; snapshot?: string };
+        const b = (await req.json()) as { anchor: unknown; text: string; snapshot?: string; attachments?: string[] };
         const anchor = Anchor.parse(b.anchor);
         if (!b.text?.trim()) return bad("text required");
-        return json(app.addComment(anchor, b.text.trim(), b.snapshot));
+        return json(app.addComment(anchor, b.text.trim(), b.snapshot, b.attachments));
       },
     ],
     [
-      // A comment not sent yet: its text changes (once sent, it belongs to Claude's session).
+      // A comment not sent yet: its text and attachments change (once sent, it belongs to Claude's session).
       "PATCH",
       /^\/api\/comments\/([\w-]+)$/,
       async (req, m, app) => {
         const c = app.comment(m[1]!);
-        const b = (await req.json()) as { text?: string };
+        const b = (await req.json()) as { text?: string; attachments?: string[] };
         if (c.status !== "draft") return bad("only a comment not sent yet can change", 409);
-        if (!b.text?.trim()) return bad("text required");
-        c.text = b.text.trim();
+        if (b.text !== undefined && !b.text.trim()) return bad("text required");
+        if (b.text !== undefined) c.text = b.text.trim();
+        const removed = b.attachments ? (c.attachments ?? []).filter((id) => !b.attachments!.includes(id)) : [];
+        if (b.attachments) c.attachments = app.knownAssets(b.attachments);
         app.store.saveComments();
+        void app.discardPasted(removed);
         app.changed();
         return json(c);
       },
@@ -178,8 +181,11 @@ const projectRoutes: ProjectRoute[] = [
       "DELETE",
       /^\/api\/comments\/([\w-]+)$/,
       (_r, m, app) => {
+        const gone = app.store.comments.find((c) => c.id === m[1]);
         app.store.comments = app.store.comments.filter((c) => c.id !== m[1]);
         app.store.saveComments();
+        // What was pasted for it goes too, unless something else uses it.
+        if (gone?.status === "draft") void app.discardPasted(gone.attachments ?? []);
         app.changed();
         return json({ ok: true });
       },
@@ -218,6 +224,20 @@ const projectRoutes: ProjectRoute[] = [
         return json(await app.importUploads(form.getAll("file").filter((f): f is File => typeof f !== "string")));
       },
     ],
+    [
+      // Pasted or dropped into a comment or the Claude tab: uploaded files (clipboard) and Finder paths, into Collés/.
+      "POST",
+      /^\/api\/paste$/,
+      async (req, _m, app) => {
+        const form = await req.formData();
+        const files = form.getAll("file").filter((f): f is File => typeof f !== "string");
+        const paths = form.getAll("path").filter((p): p is string => typeof p === "string" && isAbsolute(p));
+        if (!files.length && !paths.length) return bad("nothing pasted");
+        return json(await app.paste(files, paths));
+      },
+    ],
+    // Cezane's Chrome profile in a window, to sign in to sites (X, Instagram…) for captures and downloads.
+    ["POST", /^\/api\/chrome\/login$/, (_r, _m, app) => (void app.openLogin(), json({ ok: true }))],
     ["GET", /^\/api\/transcript\/([\w-]+)$/, (_r, m, app) => json(app.store.transcript(m[1]!) ?? null)],
     ["GET", /^\/api\/waveform\/([\w-]+)$/, (_r, m, app) => json(app.store.waveform(m[1]!) ?? null)],
     ["GET", /^\/api\/analysis\/([\w-]+)$/, (_r, m, app) => json(app.store.analysis(m[1]!) ?? null)],

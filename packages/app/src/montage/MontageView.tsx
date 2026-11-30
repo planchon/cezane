@@ -5,6 +5,7 @@ import { ArrowUp, MessageCircle, MousePointer2 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { brandUrl, post } from "../api";
 import { playhead, useApp, useFrame, usePreview } from "../store";
+import { PendingStrip, usePasted } from "../ui/attachments";
 import { clock } from "../ui/format";
 import { Resizer, usePanelSize } from "../ui/Resizer";
 import { attempt } from "../ui/toast";
@@ -149,7 +150,7 @@ export function MontageView() {
     setDraft({ ...d, at });
   }, []);
 
-  const submit = async (text: string) => {
+  const submit = async (text: string, attachments: string[]) => {
     if (!draft || !montage || !state) return;
     // On the montage as it is now; the server renders the snapshot of that exact frame.
     const anchor: Anchor = {
@@ -159,7 +160,7 @@ export function MontageView() {
       frame: draft.frame,
       ...(draft.kind === "pin" ? { pin: draft.pin } : draft.kind === "region" ? { region: draft.region } : { frameEnd: draft.frameEnd }),
     };
-    const c = await attempt(() => post<Comment>("/api/comments", { anchor, text }));
+    const c = await attempt(() => post<Comment>("/api/comments", { anchor, text, attachments }));
     if (c) setUi({ commentId: c.id, panel: "comments" });
     setDraft(undefined);
   };
@@ -351,13 +352,19 @@ function Mark({ c, active, onClick }: { c: Comment; active: boolean; onClick: ()
   return pin({ left: `${c.anchor.pin!.x * 100}%`, top: `${c.anchor.pin!.y * 100}%` });
 }
 
-function Composer({ draft, fps, onCancel, onSubmit }: { draft: Draft & { at: { x: number; y: number } }; fps: number; onCancel: () => void; onSubmit: (text: string) => Promise<void> }) {
+/**
+ * The comment being written, where it was made. ⌘V or a drop attaches an image, a video or a sound
+ * (into Collés/ when it is added); a link stays in the text.
+ */
+function Composer({ draft, fps, onCancel, onSubmit }: { draft: Draft & { at: { x: number; y: number } }; fps: number; onCancel: () => void; onSubmit: (text: string, attachments: string[]) => Promise<void> }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const pasted = usePasted();
   const send = async () => {
     if (!text.trim() || busy) return;
     setBusy(true);
-    await onSubmit(text.trim());
+    const ids = await attempt(() => pasted.upload());
+    if (ids) await onSubmit(text.trim(), ids);
     setBusy(false);
   };
   const where = [
@@ -367,7 +374,7 @@ function Composer({ draft, fps, onCancel, onSubmit }: { draft: Draft & { at: { x
     .filter(Boolean)
     .join(" · ");
   return (
-    <div className="pop composer" style={{ left: Math.max(8, draft.at.x), top: Math.max(8, draft.at.y) }} onPointerDown={(e) => e.stopPropagation()}>
+    <div className="pop composer" style={{ left: Math.max(8, draft.at.x), top: Math.max(8, draft.at.y) }} onPointerDown={(e) => e.stopPropagation()} onDragOver={pasted.onDragOver} onDrop={pasted.onDrop}>
       <div className="body">
         <span className="av me">P</span>
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -378,6 +385,7 @@ function Composer({ draft, fps, onCancel, onSubmit }: { draft: Draft & { at: { x
         placeholder="Ton commentaire pour Claude…"
         value={text}
         onChange={(e) => setText(e.target.value)}
+        onPaste={pasted.onPaste}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || !e.shiftKey)) {
             e.preventDefault();
@@ -387,10 +395,11 @@ function Composer({ draft, fps, onCancel, onSubmit }: { draft: Draft & { at: { x
           e.stopPropagation();
         }}
       />
+      <PendingStrip items={pasted.items} onRemove={pasted.remove} />
         </div>
       </div>
       <div className="foot">
-        <span className="c3">⏎ pour ajouter</span>
+        <span className="c3">⏎ pour ajouter · ⌘V une image</span>
         <div className="sp" />
         <button className="btn ghost" onClick={onCancel}>
           Annuler

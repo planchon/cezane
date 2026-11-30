@@ -7,6 +7,7 @@ mon-projet/
   Rushes/              rushes importés, sous leur nom d'origine
   Générés/             générations IA (« fond-studio-01.png »)
   Captures/            captures simulateur et web
+  Collés/              ce que je colle dans un commentaire ou l'onglet Claude, vidéos téléchargées depuis un lien
   Exports/             exports, un par reel, écrasé à chaque export (« mon-reel.mp4 »)
   Mémoire.md           ce que Claude retient sur ce projet (je peux le modifier)
   cezane.json          index du projet : réglages, assets, liste des documents
@@ -22,7 +23,7 @@ mon-projet/
 ```
 
 Le serveur `cezane` est le seul à écrire les documents. L'UI et Claude passent par lui
-([README.md](README.md)). Les quatre dossiers de médias sont faits pour le Finder : ce qu'on y
+([README.md](README.md)). Les cinq dossiers de médias sont faits pour le Finder : ce qu'on y
 ajoute, renomme ou supprime est suivi en direct ([projets.md](projets.md), qui décrit aussi le
 registre des projets et la migration depuis l'ancien `media/<empreinte>`).
 
@@ -34,7 +35,9 @@ sa **provenance** :
 - import (chemin d'origine) ;
 - ou recette de génération : provider, modèle, prompt, entrées, réglages, seed, coût
   ([generation.md](generation.md)) ;
-- ou capture ([plus-tard.md](plus-tard.md)).
+- ou capture ([plus-tard.md](plus-tard.md)) ;
+- ou collé : presse-papiers, fichier glissé, ou vidéo téléchargée depuis un lien (son URL)
+  ([commentaires.md](commentaires.md)).
 
 Ses dérivés (version normalisée, transcript, voix nettoyée, détourage…) sont rattachés à lui
 ([ingestion.md](ingestion.md)).

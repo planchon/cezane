@@ -33,6 +33,45 @@ approximatif) et la révision du montage à ce moment-là. Le serveur rend en ar
 capture de cette frame (image fixe Remotion) : Claude et moi savons toujours de quoi il parlait,
 même si le montage a changé depuis.
 
+## Coller une image, un fichier ou un lien
+
+Pour itérer vite sans passer par Médias, ce que je colle va directement dans le commentaire :
+
+- **⌘V d'une image** (capture d'écran, image copiée du navigateur) ou **un fichier glissé depuis le
+  Finder** (image, vidéo, son) : une vignette apparaît dans la bulle. À l'ajout du commentaire, le
+  fichier part dans `Collés/` (un fichier du Finder y est lié, pas copié) et devient un asset ; le
+  commentaire garde ses ids (`attachments`). Tant qu'il n'est pas envoyé, j'en ajoute (⌘V en
+  modifiant le texte, ou un dépôt sur le commentaire) ou j'en retire.
+- **⌘V d'un lien** (post, vidéo, site) : il reste dans le texte et devient cliquable. Rien n'est
+  fait de plus : c'est ma consigne qui dit à Claude quoi en faire.
+- Pareil dans l'onglet Claude, pour une consigne tapée.
+
+```mermaid
+flowchart LR
+  P[⌘V ou glisser dans la bulle] -->|image, vidéo, son| A["asset dans Collés/<br/>commentaire.attachments"]
+  P -->|lien| T[reste dans le texte]
+  A & T --> E[Envoyer à Claude]
+  E --> D["dossier + une image par pièce jointe"]
+  D --> C{Claude lit la consigne}
+  C -->|à mettre dans le montage| M[edit]
+  C -->|vidéo d'un lien| Y["import url → yt-dlp, l'extrait demandé → Collés/"]
+  C -->|page ou post| K["capture, element pour le post seul → Captures/"]
+  C -->|simple référence| R[il s'en inspire]
+  Y & K --> M
+```
+
+- **Ce que Claude reçoit** : le dossier liste les pièces jointes (id, type, taille, fichier) et le
+  message porte une image par pièce jointe, réduite à 1 024 px de grand côté (environ 800 tokens ;
+  Claude peut relire le fichier pour un détail). Une vidéo y est 4 images côte à côte, un son
+  n'est qu'une ligne.
+- **Les sites avec un compte** (X, Instagram, LinkedIn) : `capture` et `import url` passent par le
+  profil Chrome de Cezane (`~/Cezane/chrome`). Le bouton « Se connecter aux sites » de l'onglet
+  Claude l'ouvre dans une fenêtre, une fois ; ses cookies sont exportés pour yt-dlp après chaque
+  usage. Mon Chrome à moi n'est pas utilisable : Chrome refuse de piloter le profil principal.
+- **Ménage** : retirer une pièce jointe d'un commentaire pas encore envoyé, ou supprimer ce
+  commentaire, supprime le fichier de `Collés/`, sauf si un autre commentaire, un montage ou un
+  canvas l'utilise. Une fois envoyé, il reste.
+
 ## Ancres
 
 Un commentaire est ancré sur :

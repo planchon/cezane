@@ -317,7 +317,7 @@ function globalRoute(method: string, path: string, body: any): unknown {
   if (method === "GET" && path === "/api/projects") return summaries();
   if (method === "GET" && path === "/api/jobs") {
     const jobs = [...projects.values()].flatMap((p) => p.state.jobs);
-    return { limits: { render: 2, capture: 1, ingest: 2, generate: 3, cutout: 2, prepare: 2 }, perProject: { render: 1 }, jobs } satisfies SchedulerState;
+    return { limits: { render: 2, capture: 1, ingest: 2, generate: 3, cutout: 2, prepare: 2, download: 2 }, perProject: { render: 1 }, jobs } satisfies SchedulerState;
   }
   if (method === "POST" && (path === "/api/projects" || path === "/api/projects/open")) {
     const name = path.endsWith("/open") ? String(body.path ?? "").split("/").filter(Boolean).at(-1) ?? "Dossier" : String(body.name ?? "").trim();

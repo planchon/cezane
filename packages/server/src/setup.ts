@@ -70,12 +70,13 @@ export class Setup {
   }
 
   private async check(): Promise<SetupItem[]> {
-    const [ffmpeg, ffprobe, whisper, claude, codex, simulator] = await Promise.all([
+    const [ffmpeg, ffprobe, whisper, claude, codex, ytdlp, simulator] = await Promise.all([
       this.ffmpeg(),
       tool("ffprobe", "ffprobe", ["-hide_banner", "-version"], /ffprobe version (\S+)/),
       tool("whisper", "whisper-cli", ["--version"], /version:?\s*(\S+)/i),
       tool("claude", "claude", ["--version"], /^\s*(\S+)/),
       tool("codex", "codex", ["--version"], /(\d+\.\d+\.\d+\S*)/),
+      tool("ytdlp", "yt-dlp", ["--version"], /^\s*(\S+)/),
       this.simulator(),
     ]);
     const chrome = existsSync(CHROME_APP);
@@ -88,6 +89,7 @@ export class Setup {
       this.rendererItem(),
       { ...codex, label: "Codex", need: "optional", unlocks: "Images générées avec ton abonnement ChatGPT" },
       { id: "chrome", label: "Google Chrome", need: "optional", ok: chrome, detail: chrome ? "installé" : "absent", unlocks: "Captures de pages web" },
+      { ...ytdlp, label: "yt-dlp", need: "optional", unlocks: "Vidéos des liens collés dans un commentaire" },
       { ...simulator, label: "Simulateur iOS", need: "optional", unlocks: "Captures d'apps iOS" },
     ];
   }
@@ -198,7 +200,7 @@ async function tool(id: SetupItem["id"], name: string, args: string[], version: 
 export function commands(items: SetupItem[]): SetupState["commands"] {
   const missing = (id: SetupItem["id"]) => items.some((i) => i.id === id && !i.ok);
   const cmds: SetupState["commands"] = [];
-  const formulae = [missing("ffmpeg") || missing("ffprobe") ? "ffmpeg" : "", missing("whisper") ? "whisper-cpp" : ""].filter(Boolean);
+  const formulae = [missing("ffmpeg") || missing("ffprobe") ? "ffmpeg" : "", missing("whisper") ? "whisper-cpp" : "", missing("ytdlp") ? "yt-dlp" : ""].filter(Boolean);
   if (formulae.length) {
     if (!find("brew")) cmds.push({ label: "Homebrew", command: '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"' });
     cmds.push({ label: "Outils vidéo", command: `brew install ${formulae.join(" ")}` });

@@ -306,6 +306,17 @@ select.field { height: 24px; padding: 0 4px; }
 .snap img { height: 64px; border-radius: var(--r-s); box-shadow: inset 0 0 0 1px var(--border); }
 .msg textarea.field { margin-top: 4px; width: 100%; resize: vertical; }
 .cmt-note { margin-top: 4px; color: var(--c-600); }
+/* pasted into a comment or the Claude tab (Collés/) */
+.att-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.att { position: relative; width: 48px; height: 48px; border-radius: var(--r-s); background: var(--bg-2); box-shadow: inset 0 0 0 1px var(--border); display: grid; place-items: center; overflow: hidden; flex: none; }
+.att img, .att video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.att-open { width: 100%; height: 100%; border: 0; padding: 0; background: transparent; display: grid; place-items: center; cursor: pointer; }
+.att-x { position: absolute; top: 2px; right: 2px; width: 16px; height: 16px; border: 0; padding: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(0, 0, 0, 0.6); color: #fff; opacity: 0; cursor: pointer; }
+.att-x svg.lucide { color: #fff; }
+.att:hover .att-x { opacity: 1; }
+.lnk { color: var(--b-600); text-decoration: none; overflow-wrap: anywhere; }
+.lnk:hover { text-decoration: underline; }
+.ask-wrap .att-strip { margin: 0 0 6px; }
 .conv { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 0; }
 
 /* Claude */

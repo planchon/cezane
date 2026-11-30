@@ -4,7 +4,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
 import { type Asset, assetLine, CAPTION_STYLES, captionFixOps, findWordFixes, mergeWordFixes, type WordFixMatch, type LookItem, type Op, clipEnd, findClip, groupsFromPhrases, newId, OpError, previewFile, resolveAnchor, takeGroups, takesText, textDoc } from "@cezane/core";
-import { captionsOps, cutSilencesOps, ffmpeg, greenScreenOps, look, timelineWords, transcriptLines } from "@cezane/engine";
+import { cacheDir, captionsOps, cutSilencesOps, ffmpeg, greenScreenOps, look, timelineWords, transcriptLines } from "@cezane/engine";
 import type { Cezane } from "./app";
 import { editMemory, memoryPath, readMemory } from "./memory";
 
@@ -232,11 +232,11 @@ function buildServer(app: Cezane, reelParam?: string, only?: string[]): McpServe
 
   server.registerTool(
     "comment_context",
-    { description: "Everything needed to handle review comments in one call: text, where they point now, clips, transcript around, and the user's snapshots (one image).", inputSchema: { ids: z.array(z.string()).min(1) }, annotations: readOnly },
+    { description: "Everything needed to handle review comments in one call: text, where they point now, clips, transcript around, the user's snapshots (one image) and what the user attached.", inputSchema: { ids: z.array(z.string()).min(1) }, annotations: readOnly },
     async ({ ids }) => {
       const d = await commentDossier(app, reelId, ids);
       const content: Content[] = [{ type: "text", text: d.text }];
-      if (d.image) content.push({ type: "image", data: d.image, mimeType: "image/jpeg" }, { type: "text", text: d.imageNote ?? "" });
+      for (const i of d.images) content.push({ type: "image", data: i.data, mimeType: "image/jpeg" }, { type: "text", text: i.note });
       return { content };
     },
   );
@@ -344,8 +344,27 @@ function buildServer(app: Cezane, reelParam?: string, only?: string[]): McpServe
 
   server.registerTool(
     "import",
-    { description: "Import local files (video, image, audio) as assets; ingestion runs in the background (normalize, transcript, analysis).", inputSchema: { paths: z.array(z.string()).min(1), wait: z.boolean().optional() } },
-    async ({ paths, wait }) => {
+    {
+      description:
+        "Bring media into the project as assets; ingestion runs in the background (normalize, transcript, analysis). paths: local files. url: download the video of a link (YouTube, TikTok, Instagram, X…) into Collés/ with yt-dlp, only from/to (seconds) when given. For a screenshot of a page or a post, use `capture`.",
+      inputSchema: {
+        paths: z.array(z.string()).min(1).optional(),
+        url: z.string().optional(),
+        from: z.number().min(0).optional(),
+        to: z.number().min(0).optional(),
+        name: z.string().optional().describe("url: readable file name in Collés/ (default: the video title)"),
+        wait: z.boolean().optional(),
+      },
+    },
+    async ({ paths, url, from, to, name, wait }) => {
+      if (url) {
+        const job = await app.download({ url, from, to, name }).catch((e: Error) => ({ status: "error" as const, error: e.message, result: undefined }));
+        if (job.status === "error" || !job.result?.assetId) return fail(job.error ?? "download failed");
+        if (wait) await app.waitIngest(job.result.assetId);
+        const a = s.asset(job.result.assetId)!;
+        return text(`${a.id} "${a.name}" ${a.kind} ${a.duration?.toFixed(1) ?? "?"}s ${a.width}x${a.height} ${a.status} → ${a.file}`);
+      }
+      if (!paths?.length) return fail("paths or url required");
       const assets = await app.importFiles(paths, undefined, { wait });
       return text(assets.map((a) => `${a.id} "${a.name}" ${a.kind} ${a.status}`).join("\n"));
     },
@@ -354,7 +373,8 @@ function buildServer(app: Cezane, reelParam?: string, only?: string[]): McpServe
   server.registerTool(
     "capture",
     {
-      description: "Capture an app as a new asset (saved in the project's Captures/ folder): a web page in Chrome (screenshot or scrolling recording) or the booted iOS simulator (screenshot or recording). One capture at a time across projects: it may wait.",
+      description:
+        "Capture an app as a new asset (saved in the project's Captures/ folder): a web page in Chrome (screenshot or scrolling recording) or the booted iOS simulator (screenshot or recording). Chrome uses Cezane's profile, where the user signs in to sites (X, Instagram, LinkedIn): a login wall means the user must sign in there. One capture at a time across projects: it may wait.",
       inputSchema: {
         target: z.enum(["web", "ios"]),
         mode: z.enum(["screenshot", "video"]).default("screenshot"),
@@ -362,6 +382,7 @@ function buildServer(app: Cezane, reelParam?: string, only?: string[]): McpServe
         width: z.number().int().optional(),
         height: z.number().int().optional(),
         fullPage: z.boolean().optional(),
+        element: z.string().optional().describe("web screenshot of this element only (CSS selector), e.g. a post: 'article'"),
         seconds: z.number().optional(),
         actions: z.array(z.record(z.string(), z.unknown())).optional().describe("web: [{wait:ms}|{click:sel}|{type:[sel,text]}|{scroll:px,ms?}|{goto:url}|{hover:sel}]"),
         name: z.string().optional().describe("readable file name in Captures/, e.g. 'onboarding-step-1' (default: from the URL)"),
@@ -492,16 +513,20 @@ function buildServer(app: Cezane, reelParam?: string, only?: string[]): McpServe
   return server;
 }
 
+/** Text for Claude, and images (jpeg, base64) with what each one is. */
+export type Dossier = { text: string; images: { data: string; note: string }[] };
+
 /**
  * The dossier of some review comments: text, where they point now, clips there, transcript around,
- * and the comment snapshots side by side (one jpeg, base64). Used by the `comment_context` tool and
- * by the message of a comment send.
+ * the comment snapshots side by side (one image) and what the user attached (one image each). Used
+ * by the `comment_context` tool and by the message of a comment send.
  */
-export async function commentDossier(app: Cezane, reelId: string, ids: string[]): Promise<{ text: string; image?: string; imageNote?: string }> {
+export async function commentDossier(app: Cezane, reelId: string, ids: string[]): Promise<Dossier> {
   const s = app.store;
   const reel = () => s.reel(reelId);
   const lines: string[] = [];
   const snaps: { path: string; region?: { x: number; y: number; w: number; h: number }; pin?: { x: number; y: number } }[] = [];
+  const attached: { id: string; n: number }[] = [];
   const m = reel().montage;
   const fps = m.settings.fps;
   for (const id of ids) {
@@ -523,11 +548,81 @@ export async function commentDossier(app: Cezane, reelId: string, ids: string[])
     } else {
       lines.push(`canvas ${a.canvasId}${a.shapeId ? ` shape ${a.shapeId}` : ""}`);
     }
+    const mine = (c.attachments ?? []).filter((x) => s.asset(x));
+    if (mine.length) lines.push("attached (assets in Collés/, images below):", ...mine.map((x) => attachmentLine(s.asset(x)!)));
+    for (const x of mine) attached.push({ id: x, n: c.n });
     if (c.snapshot && existsSync(s.path(c.snapshot))) snaps.push({ path: s.path(c.snapshot), region: a.region, pin: a.pin });
   }
-  if (!snaps.length) return { text: lines.join("\n") };
-  // The snapshots side by side, zone outlined in red.
+  const images: Dossier["images"] = [];
+  const snapshot = snaps.length ? await snapshotsImage(s.path(".cezane/tmp"), snaps) : undefined;
+  if (snapshot) images.push({ data: snapshot, note: `snapshots of the commented frames, in order${snaps.length > 4 ? " (first 4)" : ""}` });
+  for (const x of attached) {
+    const data = await attachmentImage(app, x.id);
+    if (data) images.push({ data, note: `#${x.n} attachment ${x.id}` });
+  }
+  return { text: withImageList(lines, images), images };
+}
+
+/** What the user attached to an instruction typed in the Claude tab: one line each, and their images. */
+export async function attachmentsDossier(app: Cezane, ids: string[]): Promise<Dossier> {
+  const assets = ids.map((id) => app.store.asset(id)).filter((a): a is Asset => Boolean(a));
+  const images: Dossier["images"] = [];
+  for (const a of assets) {
+    const data = await attachmentImage(app, a.id);
+    if (data) images.push({ data, note: `attachment ${a.id}` });
+  }
+  return { text: withImageList(assets.map(attachmentLine), images), images };
+}
+
+/** The images come after the text of the message: say which is which. */
+function withImageList(lines: string[], images: Dossier["images"]): string {
+  return images.length > 1 ? [...lines, `images in order: ${images.map((i, k) => `${k + 1}) ${i.note}`).join("; ")}`].join("\n") : lines.join("\n");
+}
+
+/** `- a_x "colle-01" image 1170x2532 (pasted) Collés/colle-01.png`, and the URL of a downloaded link. */
+function attachmentLine(a: Asset): string {
+  const p = a.provenance;
+  return `${assetLine(a)} ${a.file}${p.type === "pasted" && p.from === "link" ? ` from ${p.target}` : ""}`;
+}
+
+/**
+ * An attachment as Claude sees it in the message: an image at most 1024 px on its long side (about
+ * 800 tokens; Claude can Read the file for details), a video as 4 frames side by side, nothing for audio.
+ */
+async function attachmentImage(app: Cezane, id: string): Promise<string | undefined> {
+  const s = app.store;
+  let a = s.asset(id);
+  if (!a || a.kind === "audio") return undefined;
+  if (a.kind === "image" && a.status === "ingesting") {
+    await app.waitIngest(id); // quick for an image; a HEIC is readable once normalized
+    a = s.asset(id) ?? a;
+  }
+  const src = a.kind === "image" && a.derived.normalized ? join(cacheDir(a.hash), a.derived.normalized) : s.path(a.file);
+  if (!existsSync(src)) return undefined;
   const dir = s.path(".cezane/tmp");
+  mkdirSync(dir, { recursive: true });
+  const out = join(dir, `att-${newId("x")}.jpg`);
+  try {
+    if (a.kind === "image") await ffmpeg(["-i", src, "-vf", "scale=1024:1024:force_original_aspect_ratio=decrease", "-frames:v", "1", "-q:v", "4", out]);
+    else {
+      const d = a.duration ?? 0;
+      const h = a.width && a.height && a.width > a.height ? Math.round((384 * a.height) / a.width / 2) * 2 : 512;
+      const times = [0.125, 0.375, 0.625, 0.875].map((f) => (d * f).toFixed(2));
+      const inputs = times.flatMap((t) => ["-ss", t, "-i", src]);
+      const chains = times.map((_, i) => `[${i}:v]scale=-2:${h},setsar=1[v${i}]`).join(";");
+      await ffmpeg([...inputs, "-filter_complex", `${chains};[v0][v1][v2][v3]hstack=inputs=4[o]`, "-map", "[o]", "-frames:v", "1", "-q:v", "4", out]);
+    }
+    return Buffer.from(await Bun.file(out).arrayBuffer()).toString("base64");
+  } catch (e) {
+    console.error(`[claude] attachment ${id}: ${e instanceof Error ? e.message : e}`);
+    return undefined;
+  } finally {
+    rmSync(out, { force: true });
+  }
+}
+
+/** The snapshots side by side, zone outlined in red. An unreadable snapshot costs the image, never the dossier's text. */
+async function snapshotsImage(dir: string, snaps: { path: string; region?: { x: number; y: number; w: number; h: number }; pin?: { x: number; y: number } }[]): Promise<string | undefined> {
   mkdirSync(dir, { recursive: true });
   const out = join(dir, `ctx-${newId("x")}.jpg`);
   const inputs = snaps.slice(0, 4).flatMap((x) => ["-i", x.path]);
@@ -541,14 +636,12 @@ export async function commentDossier(app: Cezane, reelId: string, ids: string[])
   });
   const n = Math.min(4, snaps.length);
   const stack = n > 1 ? `;${Array.from({ length: n }, (_, i) => `[s${i}]`).join("")}hstack=inputs=${n}[o]` : "";
-  // An unreadable snapshot costs the image, never the dossier's text.
   try {
     await ffmpeg([...inputs, "-filter_complex", `${chains.join(";")}${stack}`, "-map", n > 1 ? "[o]" : "[s0]", "-frames:v", "1", "-q:v", "5", out]);
-    const image = Buffer.from(await Bun.file(out).arrayBuffer()).toString("base64");
-    return { text: lines.join("\n"), image, imageNote: `image: snapshots in order ${snaps.length > 4 ? "(first 4)" : ""}` };
+    return Buffer.from(await Bun.file(out).arrayBuffer()).toString("base64");
   } catch (e) {
     console.error(`[claude] dossier image: ${e instanceof Error ? e.message : e}`);
-    return { text: lines.join("\n") };
+    return undefined;
   } finally {
     rmSync(out, { force: true });
   }

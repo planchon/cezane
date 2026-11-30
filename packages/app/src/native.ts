@@ -1,5 +1,5 @@
 /** What the Electron preload exposes (electron/preload.ts). Absent in a plain browser. */
-type CezaneBridge = { pickFolder: () => Promise<string | null> };
+type CezaneBridge = { pickFolder: () => Promise<string | null>; pathForFile?: (file: File) => string };
 
 declare global {
   interface Window {
@@ -16,5 +16,14 @@ export async function pickFolder(): Promise<string | null> {
     return (await window.cezane?.pickFolder()) ?? null;
   } catch {
     return null;
+  }
+}
+
+/** Where a file dropped from the Finder is on disk (in Electron); undefined for a clipboard image or in a browser. */
+export function pathForFile(file: File): string | undefined {
+  try {
+    return window.cezane?.pathForFile?.(file) || undefined;
+  } catch {
+    return undefined;
   }
 }

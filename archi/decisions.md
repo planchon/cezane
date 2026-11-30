@@ -301,3 +301,13 @@ un `<Audio>` placé par ses propres `from`/`durationInFrames`, jamais dans une
 le lecteur s'arrêtait (image et son) à chaque coupe. Les rushes importés avant les proxies reçoivent
 le leur en arrière-plan. *Pourquoi* : le 30, le montage paraissait saccadé dans le lecteur, des
 « cuts plus longs partout ».
+
+**D61 — Ce que je colle dans un commentaire va dans Collés/.** ⌘V d'une image ou un fichier glissé
+dans un commentaire (ou l'onglet Claude) devient un asset d'un cinquième dossier de médias,
+`Collés/`, et le commentaire garde ses ids. Claude reçoit une image par pièce jointe (1 024 px au
+plus) et décide quoi en faire : la mettre dans le montage ou s'en inspirer. Un lien reste dans le
+texte ; Claude télécharge sa vidéo (`import url`, yt-dlp, juste l'extrait) ou fait une capture
+(`capture element`). Les sites avec un compte passent par un profil Chrome propre à Cezane, où je
+me connecte une fois. *Pourquoi* : itérer vite sans passer par Médias. *Écarté* : garder l'image
+comme simple pièce jointe hors des médias, puis l'importer seulement si Claude la monte ; j'ai
+préféré tout ce qui est collé dans un dossier à part, visible dans Médias.

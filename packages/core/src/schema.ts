@@ -48,6 +48,16 @@ export const Provenance = z.discriminatedUnion("type", [
     target: z.string(),
     note: z.string().optional(),
   }),
+  /**
+   * Pasted into a comment or the Claude tab (clipboard image, file dropped from the Finder), a video
+   * Claude downloaded from a pasted link, or a file dropped into Collés/ by hand. `target`: the URL
+   * of a link, the original file name otherwise.
+   */
+  z.object({
+    type: z.literal("pasted"),
+    from: z.enum(["clipboard", "file", "link", "finder"]),
+    target: z.string(),
+  }),
 ]);
 export type Provenance = z.infer<typeof Provenance>;
 
@@ -320,6 +330,7 @@ export const Comment = z.object({
   text: z.string(), // what the user asked
   note: z.string().optional(), // Claude: what it did (done), or why it could not (back to draft)
   snapshot: z.string().optional(), // project-relative jpg of the frame the user commented (rendered by the server)
+  attachments: z.array(z.string()).optional(), // asset ids of what the user pasted or dropped in (in Collés/)
   doneAt: z.number().int().optional(), // montage revision when Claude handled it
   createdAt: z.string(),
 });

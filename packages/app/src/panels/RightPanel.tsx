@@ -1,10 +1,12 @@
 import { type ClaudeEvent, type Comment, findClip, resolveAnchor } from "@cezane/core";
-import { ArrowUp, Loader2, Lock, Pencil, SlidersHorizontal, Trash2 } from "lucide-react";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { api, assetMedia, assetThumb, fileUrl, post } from "../api";
+import { ArrowUp, Globe, Loader2, Lock, Pencil, SlidersHorizontal, Trash2 } from "lucide-react";
+import { type DragEvent, Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { api, assetMedia, assetThumb, fileUrl, pasteFiles, post } from "../api";
 import { claudeMade, clipIcon, clipLabel } from "../montage/clips";
 import { playhead, useApp } from "../store";
+import { pathForFile } from "../native";
 import { exportReel } from "../ui/actions";
+import { AttachmentStrip, Linked, PendingStrip, usePasted } from "../ui/attachments";
 import { openPermissions as openPermissionSettings } from "../ui/Permissions";
 import { ExportStatus } from "../ui/Pickers";
 import { TextPanel } from "./TextPanel";
@@ -160,9 +162,31 @@ function CommentItem({ c, first }: { c: Comment; first: boolean }) {
     if (t && t !== c.text) attempt(() => api("PATCH", `/api/comments/${c.id}`, { text: t }));
     setEditing(undefined);
   };
+  // A comment not sent yet takes more images (⌘V while editing, or a drop on it) and loses some.
+  const attachments = c.attachments ?? [];
+  const setAttachments = (ids: string[]) => attempt(() => api("PATCH", `/api/comments/${c.id}`, { attachments: ids }));
+  const attach = async (files: File[]) => {
+    const items = files.filter((f) => /^(image|video|audio)\//.test(f.type)).map((file) => ({ file, path: pathForFile(file) }));
+    if (!items.length) return false;
+    const added = await attempt(() => pasteFiles(items));
+    if (added?.length) await setAttachments([...attachments, ...added.map((x) => x.id)]);
+    return true;
+  };
+  const dropProps = draft
+    ? {
+        onDragOver: (e: DragEvent) => {
+          if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+        },
+        onDrop: (e: DragEvent) => {
+          if (!e.dataTransfer.files.length) return;
+          e.preventDefault();
+          void attach([...e.dataTransfer.files]);
+        },
+      }
+    : {};
 
   return (
-    <div ref={ref} className={`cmt ${active ? "on" : ""} ${first ? "cmt-group-first" : ""}`} onClick={focus} style={first && active ? { paddingTop: 12 } : undefined}>
+    <div ref={ref} className={`cmt ${active ? "on" : ""} ${first ? "cmt-group-first" : ""}`} onClick={focus} style={first && active ? { paddingTop: 12 } : undefined} {...dropProps}>
       <div className="msg">
         <span className={`av ${draft ? "me" : "cl"}`}>{draft ? "P" : "C"}</span>
         <div className="body">
@@ -180,6 +204,14 @@ function CommentItem({ c, first }: { c: Comment; first: boolean }) {
               autoFocus
               value={editing}
               onChange={(e) => setEditing(e.target.value)}
+              onPaste={(e) => {
+                const files = [...e.clipboardData.files];
+                if (files.length) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void attach(files);
+                }
+              }}
               onBlur={save}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
@@ -190,11 +222,12 @@ function CommentItem({ c, first }: { c: Comment; first: boolean }) {
             />
           ) : (
             <div className="txt" onDoubleClick={draft ? () => setEditing(c.text) : undefined} title={draft ? "Double-clic pour modifier" : undefined}>
-              {c.text}
+              <Linked text={c.text} />
             </div>
           )}
           {/* Claude sent it back (refused, impossible): why, in one line. */}
           {draft && c.note && <div className="c2 cmt-note">Claude : {c.note}</div>}
+          <AttachmentStrip ids={attachments} onRemove={draft ? (id) => setAttachments(attachments.filter((x) => x !== id)) : undefined} />
         </div>
       </div>
       <div className="extra">
@@ -299,11 +332,20 @@ export function ClaudePanel() {
   }, [log]);
 
   // With where the user is: "this title", "here" mean the playhead and the selected clip.
-  const ask = () => {
-    if (!text.trim()) return;
+  const pasted = usePasted();
+  const [sending, setSending] = useState(false);
+  const ask = async () => {
+    if (!text.trim() || sending) return;
     const clipId = ui.selection?.kind === "clip" ? ui.selection.id : undefined;
-    attempt(() => post("/api/claude/ask", { text: text.trim(), frame: playhead.get(), clipId }));
-    setText("");
+    setSending(true);
+    const attachments = await attempt(() => pasted.upload());
+    setSending(false);
+    if (!attachments) return;
+    const ok = await attempt(() => post("/api/claude/ask", { text: text.trim(), frame: playhead.get(), clipId, attachments }));
+    if (ok) {
+      setText("");
+      pasted.clear();
+    }
   };
   const conversation = state?.claude.conversation;
 
@@ -317,6 +359,14 @@ export function ClaudePanel() {
             <ModelPicker value={state?.claude.model} field="model" title="Le modèle des sessions de montage" />
             <button className="ib" onClick={openPermissionSettings} title="Autorisations de Claude" aria-label="Autorisations de Claude">
               <SlidersHorizontal size={14} />
+            </button>
+            <button
+              className="ib"
+              onClick={() => attempt(() => post("/api/chrome/login"), "Connecte-toi dans la fenêtre Chrome, puis ferme-la")}
+              title="Se connecter aux sites (X, Instagram, LinkedIn) dans le Chrome de Cezane : Claude peut alors capturer les posts et télécharger leurs vidéos"
+              aria-label="Se connecter aux sites"
+            >
+              <Globe size={14} />
             </button>
             {running && (
               <button className="btn" style={{ marginLeft: 4 }} onClick={() => attempt(() => post("/api/claude/stop"))}>
@@ -351,22 +401,26 @@ export function ClaudePanel() {
         </div>
       </div>
       <div style={{ padding: 8, borderTop: "1px solid var(--border)" }}>
-        <div className="ask">
-          <textarea
-            rows={2}
-            placeholder="Demander une modification à Claude…"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                ask();
-              }
-            }}
-          />
-          <button className="send" disabled={!text.trim()} onClick={ask} title="Envoyer à Claude">
-            <ArrowUp size={14} />
-          </button>
+        <div className="ask-wrap" onDragOver={pasted.onDragOver} onDrop={pasted.onDrop}>
+          <PendingStrip items={pasted.items} onRemove={pasted.remove} />
+          <div className="ask">
+            <textarea
+              rows={2}
+              placeholder="Demander une modification à Claude…"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onPaste={pasted.onPaste}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void ask();
+                }
+              }}
+            />
+            <button className="send" disabled={!text.trim() || sending} onClick={() => void ask()} title="Envoyer à Claude">
+              <ArrowUp size={14} />
+            </button>
+          </div>
         </div>
       </div>
     </>
@@ -507,7 +561,7 @@ function PropertiesPanel() {
             <dt>État</dt>
             <dd>{a.status === "error" ? <span style={{ color: "var(--red-600)" }}>{a.error}</span> : a.status === "ingesting" ? "import en cours" : "prêt"}</dd>
             <dt>Provenance</dt>
-            <dd>{p.type === "import" ? `import · ${p.path}` : p.type === "capture" ? `capture ${p.source} · ${p.target}` : `${p.provider} · ${p.model}`}</dd>
+            <dd>{p.type === "import" ? `import · ${p.path}` : p.type === "capture" ? `capture ${p.source} · ${p.target}` : p.type === "pasted" ? `${p.from === "link" ? "téléchargé" : "collé"} · ${p.target}` : `${p.provider} · ${p.model}`}</dd>
             {p.type === "generated" && (
               <>
                 <dt>Prompt</dt>

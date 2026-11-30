@@ -115,6 +115,7 @@ function FolderRow({ node, depth, missing }: { node: FolderNode; depth: number; 
 const emptyText: Record<string, string> = {
   Générés: "Les images générées sur le canvas arrivent ici",
   Captures: "Les captures du simulateur et du web arrivent ici",
+  Collés: "Ce que tu colles dans un commentaire arrive ici, et les vidéos que Claude télécharge depuis un lien",
   Exports: "Chaque rendu terminé arrive ici",
 };
 

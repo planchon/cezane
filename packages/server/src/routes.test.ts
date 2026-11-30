@@ -110,7 +110,7 @@ describe("routes", () => {
     mkdirSync(join(dir, "Rushes/Jour 1"), { recursive: true });
     writeFileSync(join(dir, "Rushes/Jour 1/notes.txt"), "x");
     const f = await get<FilesListing>(`/api/p/${a.id}/files`);
-    expect(f.folders.map((x) => x.name)).toEqual(["Rushes", "Générés", "Captures", "Exports"]);
+    expect(f.folders.map((x) => x.name)).toEqual(["Rushes", "Générés", "Captures", "Collés", "Exports"]);
     const day = f.folders[0]!.folders[0]!;
     expect(day.path).toBe("Rushes/Jour 1");
     expect(day.files[0]).toMatchObject({ name: "notes.txt", kind: "other", size: 1, folder: "Rushes", url: `/files/p/${a.id}/Rushes/Jour%201/notes.txt` });

@@ -28,7 +28,7 @@ export async function openFolder(p: Projects) {
     if (!notAProject(e)) return toast(e instanceof Error ? e.message : String(e));
     const ok = await askConfirm({
       title: "Ce dossier n'est pas encore un projet",
-      text: "Cezane y ajoute cezane.json et les dossiers Rushes, Générés, Captures et Exports. Les fichiers déjà présents ne bougent pas.",
+      text: "Cezane y ajoute cezane.json et les dossiers Rushes, Générés, Captures, Collés et Exports. Les fichiers déjà présents ne bougent pas.",
       confirm: "En faire un projet",
     });
     if (ok) await attempt(() => p.openFolder(path, true));

@@ -11,6 +11,8 @@ Mon projet/
   Rushes/          vidéos, sons et images importés, sous leur nom d'origine (« plage 2.mov » en cas de doublon)
   Générés/         images et vidéos générées : slug du prompt + compteur (« fond-studio-01.png »)
   Captures/        captures du simulateur iOS et du web (« dax-today.mp4 », « rewind-codes-01.png »)
+  Collés/          collé dans un commentaire ou l'onglet Claude (« colle-01.png », nom d'origine d'un fichier
+                   glissé), vidéos téléchargées depuis un lien (titre de la vidéo)
   Exports/         l'export de chaque reel : « <slug du reel>.mp4 », écrasé à chaque export
   cezane.json      index : réglages, assets (chemins relatifs), liste des montages et canvas
   montages/  canvases/  comments.json  graphics/  luts/
@@ -55,9 +57,11 @@ Toutes en JSON, types dans `packages/core/src/api.ts`.
 | `POST /api/p/:id/reels {name, select?}` | crée un reel vide au format du reel sélectionné, et le sélectionne (sauf `select: false`) |
 | `POST /api/p/:id/reels/:reel/select` | sélectionne un reel → `ServerState` |
 | `PATCH /api/p/:id/reels/:reel {name}` | renomme un reel |
-| `GET /api/p/:id/files` | `FilesListing` : l'arbre des quatre dossiers, chaque fichier avec ses métadonnées |
+| `GET /api/p/:id/files` | `FilesListing` : l'arbre des cinq dossiers, chaque fichier avec ses métadonnées |
 | `POST /api/p/:id/reveal {path \| assetId \| reelId}` | `open -R` : montre le fichier dans le Finder (rien = le dossier du projet) |
 | `POST /api/p/:id/capture {target, mode, url…}` | capture → Captures/, renvoie le job |
+| `POST /api/p/:id/paste` (multipart `file`, `path`) | collé ou glissé dans un commentaire ou l'onglet Claude → Collés/, renvoie les assets |
+| `POST /api/p/:id/chrome/login` | ouvre le profil Chrome de Cezane pour se connecter aux sites (file des captures) |
 | `POST /api/p/:id/mcp` | le serveur MCP du projet (Claude) |
 | `GET /files/p/:id/<chemin>` | fichiers du projet (Range) ; `/files/cache/<hash>/…` reste commun |
 
@@ -105,11 +109,11 @@ Un projet contient un ou plusieurs reels (montages). Un seul est **sélectionné
 
 ## Le watcher
 
-Rushes/, Générés/ et Captures/ sont suivis (récursivement), avec un passage lent de sécurité
+Rushes/, Générés/, Captures/ et Collés/ sont suivis (récursivement), avec un passage lent de sécurité
 toutes les 20 s et au chargement du projet.
 
 - Un fichier ajouté depuis le Finder devient un asset, utilisé là où il est, puis passe par
-  l'ingestion habituelle. Provenance : import (Rushes/, Générés/) ou capture « finder » (Captures/).
+  l'ingestion habituelle. Provenance : import (Rushes/, Générés/), capture « finder » (Captures/) ou collé « finder » (Collés/).
 - Un fichier n'est pris que quand sa taille ne bouge plus (copie en cours).
 - Renommé ou déplacé : même asset (même id, retrouvé par empreinte) ; son nom suit celui du
   fichier s'il était identique.
@@ -128,6 +132,9 @@ toutes les 20 s et au chargement du projet.
   supprimé.
 - Une capture écrit dans `Captures/` : nom donné, sinon slug de l'URL + compteur, sinon
   « simulateur-01 ». Le journal d'interactions d'un enregistrement web part dans le cache.
+- Ce qui est collé écrit dans `Collés/` : « colle-NN » pour une image du presse-papiers, son nom
+  pour un fichier glissé, le titre de la vidéo (sinon le slug de l'URL) pour un téléchargement.
+  Les téléchargements (yt-dlp) sont des jobs `download`, deux à la fois.
 
 ## Le planificateur de jobs
 
@@ -161,4 +168,4 @@ Remotion passent un par un.
 - idempotente : relancée, elle ne fait rien.
 
 Démos du dépôt migrées le 16 novembre 2026 (37 fichiers, 15 exports). Leurs dossiers de médias
-(`Rushes/`, `Générés/`, `Captures/`, `Exports/`) ne sont pas versionnés, comme `media/` avant.
+(`Rushes/`, `Générés/`, `Captures/`, `Collés/`, `Exports/`) ne sont pas versionnés, comme `media/` avant.

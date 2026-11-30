@@ -112,6 +112,12 @@ function FileDetails({ f, view }: { f: ProjectFile; view: PanelView }) {
         : f.capture.source === "web"
           ? "capture web"
           : "déposé dans Captures"
+      : f.pasted
+        ? f.pasted.from === "link"
+          ? "téléchargé par Claude"
+          : f.pasted.from === "finder"
+            ? "déposé dans Collés"
+            : "collé dans un commentaire"
       : f.export
         ? `export de « ${f.export.name} »`
         : f.provenance?.type === "import"
@@ -146,6 +152,14 @@ function FileDetails({ f, view }: { f: ProjectFile; view: PanelView }) {
             <>
               <span className="c2">Coût</span>
               <span>{formatCost(g.cost)}</span>
+            </>
+          )}
+          {f.pasted?.from === "link" && (
+            <>
+              <span className="c2">Lien</span>
+              <a className="ell lnk" href={f.pasted.target} target="_blank" rel="noreferrer" title={f.pasted.target}>
+                {f.pasted.target}
+              </a>
             </>
           )}
           {f.capture?.source === "web" && (

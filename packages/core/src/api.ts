@@ -84,7 +84,7 @@ export type Job = {
   id: string;
   projectId?: string; // owner project (jobs share one scheduler across projects)
   montageId?: string; // the reel a render belongs to
-  kind: "ingest" | "render" | "generate" | "capture" | "cutout" | "prepare"; // prepare: a voice through its chain, in the background
+  kind: "ingest" | "render" | "generate" | "capture" | "cutout" | "prepare" | "download"; // prepare: a voice through its chain, in the background; download: a video from a link (yt-dlp)
   label: string;
   status: "queued" | "running" | "done" | "error";
   progress: number; // 0..1
@@ -217,7 +217,7 @@ export type SetupDownload = { state: "idle" | "running" | "done" | "error"; rece
  * itself when first needed), optional (unlocks one feature, said in `unlocks`).
  */
 export type SetupItem = {
-  id: "ffmpeg" | "ffprobe" | "whisper" | "model" | "claude" | "renderer" | "codex" | "chrome" | "simulator";
+  id: "ffmpeg" | "ffprobe" | "whisper" | "model" | "claude" | "renderer" | "codex" | "chrome" | "simulator" | "ytdlp";
   label: string;
   need: "required" | "auto" | "optional";
   ok: boolean;
@@ -237,7 +237,7 @@ export type SetupState = {
 
 // ───────────────────────── Files (Médias view) ─────────────────────────
 
-export type MediaFolderName = "Rushes" | "Générés" | "Captures" | "Exports";
+export type MediaFolderName = "Rushes" | "Générés" | "Captures" | "Collés" | "Exports";
 
 export type ProjectFile = {
   path: string; // relative to the project, "/"-separated, NFC: "Rushes/plage 2.mov"
@@ -263,6 +263,7 @@ export type ProjectFile = {
   /** Generated files: the recipe in plain fields, plus the reference assets it was made from. */
   generated?: { prompt: string; provider: string; model: string; cost?: number; references: { assetId: string; name?: string; path?: string }[] };
   capture?: { source: string; target: string };
+  pasted?: { from: "clipboard" | "file" | "link" | "finder"; target: string }; // Collés/: what was pasted, the URL of a link
   export?: { montageId: string; name: string }; // Exports/: the reel it is the export of
   usedIn?: string[]; // montage ids whose current cut uses the asset
 };

@@ -1,9 +1,80 @@
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
-import puppeteer, { type Page } from "puppeteer-core";
-import { runOk } from "./proc";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import puppeteer, { type Browser, type Cookie, type Page } from "puppeteer-core";
+import { CEZANE_HOME, runOk } from "./proc";
 
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+
+/**
+ * Cezane's own Chrome profile: the user signs in there once (X, Instagram, LinkedIn…) and web
+ * captures see those pages as they do. The user's own Chrome profile can't be driven (Chrome
+ * refuses remote debugging on it). Its cookies are exported for yt-dlp after each use.
+ */
+export const CHROME_PROFILE = join(CEZANE_HOME, "chrome");
+export const COOKIES_FILE = join(CHROME_PROFILE, "cookies.txt");
+
+/** The sites the login window opens, one tab each. */
+export const LOGIN_SITES = ["https://x.com/login", "https://www.instagram.com/accounts/login/", "https://www.linkedin.com/login"];
+
+function launch(o: { headless: boolean; viewport?: { width: number; height: number; deviceScaleFactor: number } }): Promise<Browser> {
+  mkdirSync(CHROME_PROFILE, { recursive: true });
+  return puppeteer.launch({
+    executablePath: CHROME,
+    headless: o.headless,
+    userDataDir: CHROME_PROFILE,
+    defaultViewport: o.viewport ?? null,
+    // Sites (X, Google sign-in) turn away a browser that says it is automated.
+    ignoreDefaultArgs: ["--enable-automation"],
+    args: ["--disable-blink-features=AutomationControlled", "--no-first-run", "--no-default-browser-check", ...(o.headless ? ["--hide-scrollbars"] : [])],
+  });
+}
+
+/** Cookies in the Netscape format yt-dlp reads (`--cookies`). */
+export function netscapeCookies(cookies: Pick<Cookie, "name" | "value" | "domain" | "path" | "expires" | "secure" | "httpOnly">[]): string {
+  const lines = cookies.map((c) => {
+    const domain = `${c.httpOnly ? "#HttpOnly_" : ""}${c.domain}`;
+    const expires = c.expires > 0 ? Math.floor(c.expires) : 0;
+    return [domain, c.domain.startsWith(".") ? "TRUE" : "FALSE", c.path || "/", c.secure ? "TRUE" : "FALSE", expires, c.name, c.value].join("\t");
+  });
+  return `# Netscape HTTP Cookie File\n${lines.join("\n")}\n`;
+}
+
+/** Writes the profile's cookies for yt-dlp (best effort: a capture never fails for it). */
+async function saveCookies(browser: Browser) {
+  try {
+    const tmp = `${COOKIES_FILE}.tmp`;
+    writeFileSync(tmp, netscapeCookies(await browser.cookies()), { mode: 0o600 });
+    renameSync(tmp, COOKIES_FILE);
+  } catch (e) {
+    console.error(`[chrome] cookies: ${e instanceof Error ? e.message : e}`);
+  }
+}
+
+/**
+ * Opens Cezane's Chrome profile in a window, one tab per site to sign in to. Resolves when the
+ * user has closed every tab (or quit Chrome), after the cookies are saved for yt-dlp.
+ */
+export async function openLoginWindow(sites = LOGIN_SITES): Promise<void> {
+  const browser = await launch({ headless: false });
+  try {
+    const [first] = await browser.pages();
+    for (const [i, url] of sites.entries()) {
+      const page = i === 0 && first ? first : await browser.newPage();
+      void page.goto(url).catch(() => {});
+    }
+    await new Promise<void>((done) => {
+      browser.on("disconnected", () => done());
+      // On macOS, Chrome keeps running once its last window is closed: the last tab closed is the end.
+      browser.on("targetdestroyed", async () => {
+        const pages = await browser.pages().catch(() => []);
+        if (!pages.length) done();
+      });
+    });
+    if (browser.connected) await saveCookies(browser);
+  } finally {
+    if (browser.connected) await browser.close();
+  }
+}
 
 export type WebAction =
   | { wait: number }
@@ -29,6 +100,7 @@ export type WebCaptureOptions = {
   dark?: boolean;
   actions?: WebAction[];
   waitMs?: number;
+  element?: string; // screenshot of this element only (CSS selector), e.g. a post: "article"
 };
 
 async function smoothScroll(page: Page, px: number, ms: number) {
@@ -112,16 +184,16 @@ async function runActions(page: Page, actions: WebAction[], log?: (e: Omit<WebEv
 /** Screenshot or screen recording of a web page in Chrome (SaaS demos). */
 export async function captureWeb(o: WebCaptureOptions): Promise<string> {
   mkdirSync(dirname(o.out), { recursive: true });
-  const browser = await puppeteer.launch({
-    executablePath: CHROME,
-    headless: true,
-    defaultViewport: { width: o.width ?? 1440, height: o.height ?? 900, deviceScaleFactor: o.scale ?? 2 },
-    args: ["--hide-scrollbars"],
-  });
+  const browser = await launch({ headless: true, viewport: { width: o.width ?? 1440, height: o.height ?? 900, deviceScaleFactor: o.scale ?? 2 } });
   try {
     const page = await browser.newPage();
+    // Headless Chrome says so in its user agent, and some sites (X) answer with an empty page.
+    await page.setUserAgent((await browser.userAgent()).replace("HeadlessChrome", "Chrome"));
     if (o.dark) await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
-    await page.goto(o.url, { waitUntil: "networkidle2", timeout: 45_000 });
+    // Feeds (X, Instagram) never stop loading: past the timeout, the page is there anyway.
+    await page.goto(o.url, { waitUntil: "networkidle2", timeout: 30_000 }).catch((e: Error) => {
+      if (e.name !== "TimeoutError") throw e;
+    });
     await new Promise((r) => setTimeout(r, o.waitMs ?? 800));
     if (/\.(webm|mp4)$/.test(o.out)) {
       // The recording comes with an event log (clicks, typing, scrolls) for the cursor overlay.
@@ -137,8 +209,13 @@ export async function captureWeb(o: WebCaptureOptions): Promise<string> {
       writeFileSync(eventsPath(o.out), JSON.stringify({ width: o.width ?? 1440, height: o.height ?? 900, events }, null, 1));
     } else {
       if (o.actions) await runActions(page, o.actions);
-      await page.screenshot({ path: o.out as `${string}.png`, fullPage: o.fullPage ?? false });
+      if (o.element) {
+        const el = await page.waitForSelector(o.element, { timeout: 10_000 }).catch(() => null);
+        if (!el) throw new Error(`no element ${o.element} on the page (signed in? the user can sign in from Cezane's Chrome profile)`);
+        await el.screenshot({ path: o.out as `${string}.png` });
+      } else await page.screenshot({ path: o.out as `${string}.png`, fullPage: o.fullPage ?? false });
     }
+    await saveCookies(browser);
     return o.out;
   } finally {
     await browser.close();

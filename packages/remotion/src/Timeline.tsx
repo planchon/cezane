@@ -138,11 +138,24 @@ const MediaClipView: React.FC<{ clip: MediaClip; asset: RenderAsset; montage: Mo
   );
 };
 
-/** A cut-out piece, placed so its frames line up with the source: it may start after the clip does. */
+/**
+ * A cut-out piece, placed so its frames line up with the source: it may start after the clip does.
+ * Offset with the video's own `from`, not a `<Sequence layout="none">`: Remotion never premounts
+ * those, so the piece would only start loading on its first frame and the player would stall there.
+ */
 const PieceVideo: React.FC<{ piece: NonNullable<RenderAsset["cutouts"]>[number]; clip: MediaClip; fps: number; style: React.CSSProperties; effects: ReturnType<typeof useGradeEffects> }> = ({ piece, clip, fps, style, effects }) => {
   const lead = ((piece.start - clip.srcIn) * fps) / clip.speed; // timeline frames before the piece starts
-  const video = <Video src={piece.url} trimBefore={Math.max(0, Math.round((clip.srcIn - piece.start) * fps))} playbackRate={clip.speed} muted style={style} effects={effects} />;
-  return lead > 0.5 ? <Sequence from={Math.round(lead)} layout="none">{video}</Sequence> : video;
+  return (
+    <Video
+      src={piece.url}
+      from={lead > 0.5 ? Math.round(lead) : 0}
+      trimBefore={Math.max(0, Math.round((clip.srcIn - piece.start) * fps))}
+      playbackRate={clip.speed}
+      muted
+      style={style}
+      effects={effects}
+    />
+  );
 };
 
 const GraphicClipView: React.FC<{ clip: GraphicClip; subject?: SubjectPlacement }> = ({ clip, subject }) => {
@@ -197,6 +210,11 @@ const lin = (db: number) => Math.pow(10, db / 20);
  * The sound in the player: each clip plays its slice of the source (the voice already through the
  * montage's voice chain when it is ready), music under the voice, SFX on top. Close to the export,
  * which mixes with ffmpeg and normalizes the loudness exactly. Gains stay at or under 1.
+ *
+ * Each `<Audio>` is placed with its own `from`/`durationInFrames`, never inside a
+ * `<Sequence layout="none">`: Remotion does not premount those, so the sound of each shot would
+ * only start loading on the cut itself and the player would freeze (image and sound) until it is
+ * ready, at every cut. Placed this way, it loads during the player's premount, before the cut.
  */
 const PreviewAudio: React.FC<{ montage: Montage; assets: Record<string, RenderAsset> }> = ({ montage, assets }) => {
   const fps = montage.settings.fps;
@@ -220,11 +238,8 @@ const PreviewAudio: React.FC<{ montage: Montage; assets: Record<string, RenderAs
           const fadeIn = c.fadeIn;
           const fadeOut = c.fadeOut;
           const volume = fadeIn || fadeOut ? (f: number) => v * Math.min(1, fadeIn ? f / fadeIn : 1, fadeOut ? (c.duration - f) / fadeOut : 1) : v;
-          return (
-            <Sequence key={`audio-${c.id}`} from={c.start} durationInFrames={c.duration} layout="none">
-              <Audio src={src} trimBefore={Math.round(c.srcIn * fps)} playbackRate={c.speed} volume={volume} />
-            </Sequence>
-          );
+          // `durationInFrames` of a media counts source frames (it plays for that / playbackRate).
+          return <Audio key={`audio-${c.id}`} src={src} from={c.start} durationInFrames={c.duration * c.speed} trimBefore={Math.round(c.srcIn * fps)} playbackRate={c.speed} volume={volume} />;
         });
       })}
     </>

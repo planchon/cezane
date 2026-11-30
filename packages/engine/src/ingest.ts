@@ -192,6 +192,21 @@ export async function ensureFullRes(asset: Asset, sourcePath: string, onProgress
   return { derived: { ...asset.derived, normalized: "normalized.mp4" } };
 }
 
+/**
+ * The proxy of a video imported before proxies existed (it only has its full-resolution copy):
+ * without it the player decodes the 2560 px copy, too heavy to cut smoothly from shot to shot.
+ */
+export async function ensureProxy(asset: Asset, sourcePath: string, onProgress: (p: number) => void = () => {}): Promise<Partial<Asset>> {
+  if (asset.kind !== "video") return {};
+  const out = (f: string) => join(cacheDir(asset.hash), f);
+  if (!existsSync(out("proxy.mp4"))) {
+    const info = await probe(sourcePath);
+    await ffmpeg(h264Copy(sourcePath, scaleTo(info.width ?? 1920, info.height ?? 1080, PROXY_LONG_SIDE), "4M", out("proxy.tmp.mp4")), { duration: info.duration ?? asset.duration, onProgress });
+    renameSync(out("proxy.tmp.mp4"), out("proxy.mp4"));
+  }
+  return { derived: { ...asset.derived, proxy: "proxy.mp4" } };
+}
+
 /** Scene changes (seconds), from the proxy. */
 export async function analyzeScenes(video: string): Promise<number[]> {
   const v = await run([FFMPEG, "-hide_banner", "-nostats", "-i", video, "-vf", "scale=160:-2,select='gt(scene,0.32)',showinfo", "-an", "-f", "null", "-"]);

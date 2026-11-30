@@ -12,6 +12,7 @@ import {
   TakesState,
   Track,
 } from "./schema";
+import { busOf } from "./preview";
 import { clipEnd, findClip, findTrack, mainTrack, mapThroughCut, newId, shortHash } from "./timeline";
 
 export const ClipInput = z.discriminatedUnion("type", [
@@ -54,13 +55,13 @@ export const Op = z.discriminatedUnion("op", [
   z.object({
     op: z.literal("remove_clip"),
     id: z.string(),
-    ripple: z.boolean().default(false).describe("also cut this time range from every track"),
+    ripple: z.boolean().default(false).describe("also cut this time range from every track (music keeps playing, see cut_range)"),
   }),
   z.object({
     op: z.literal("cut_range"),
     start: z.number().int(),
     end: z.number().int(),
-  }).describe("remove [start,end) frames from every track and close the gap"),
+  }).describe("remove [start,end) frames from every track and close the gap; music is not cut: it keeps playing across, only its end comes sooner"),
   z.object({ op: z.literal("insert_gap"), at: z.number().int(), frames: z.number().int().min(1) }),
   z.object({
     op: z.literal("insert_range"),
@@ -68,7 +69,7 @@ export const Op = z.discriminatedUnion("op", [
     assetId: z.string(),
     srcIn: z.number().min(0),
     srcOut: z.number(),
-  }).describe("put [srcIn,srcOut) seconds of a source back on the main track at frame `at`, opening the time on every track (the look comes from the neighbouring clip of the same source)"),
+  }).describe("put [srcIn,srcOut) seconds of a source back on the main track at frame `at`, opening the time on every track (the look comes from the neighbouring clip of the same source; music keeps playing across, longer)"),
   z.object({ op: z.literal("dismiss_takes"), ids: z.array(z.string()).min(1) }).describe("repeated-take groups the user says are not repeats"),
   z.object({
     op: z.literal("set_takes"),
@@ -174,15 +175,29 @@ function cutClip(c: Clip, s: number, e: number, fps: number): Clip[] {
   return [{ ...c, start: ns, duration: ne - ns }];
 }
 
+/**
+ * Removes [s, e) from a music clip without cutting the song: it keeps playing from where it was
+ * (same `srcIn`), only shorter by what the cut takes of its span. Cutting it like a shot would skip
+ * that passage of the song and break its beat at every cut of the voice.
+ */
+function cutBed(c: Clip, s: number, e: number): Clip[] {
+  if (clipEnd(c) <= s) return [c];
+  const ns = mapThroughCut(c.start, s, e);
+  const ne = mapThroughCut(clipEnd(c), s, e);
+  return ne - ns < 1 ? [] : [{ ...c, start: ns, duration: ne - ns }];
+}
+
+/** Cuts [s, e) out of every track and closes the gap; music tracks keep playing across (`cutBed`). */
 function cutRange(m: Montage, s: number, e: number): void {
   if (e <= s) fail(`empty range ${s}-${e}`);
-  for (const t of m.tracks) t.clips = t.clips.flatMap((c) => cutClip(c, s, e, m.settings.fps));
+  for (const t of m.tracks) t.clips = t.clips.flatMap((c) => (busOf(t) === "music" ? cutBed(c, s, e) : cutClip(c, s, e, m.settings.fps)));
 }
 
 /**
  * Opens `frames` of time at `at` on every track: later clips move right; a media clip running
  * across `at` is split (its second part moves with what follows), a graphic or captions clip
- * running across it is lengthened (caption words after `at` move).
+ * running across it is lengthened (caption words after `at` move). A music clip is lengthened
+ * too: the song plays on across the opened time (the reverse of `cutBed`).
  */
 function openTime(m: Montage, at: number, frames: number): void {
   const fps = m.settings.fps;
@@ -190,7 +205,7 @@ function openTime(m: Montage, at: number, frames: number): void {
     t.clips = t.clips.flatMap((c): Clip[] => {
       if (c.start >= at) return [{ ...c, start: c.start + frames }];
       if (clipEnd(c) <= at) return [c];
-      if (c.type === "media") {
+      if (c.type === "media" && busOf(t) !== "music") {
         const [a, b] = splitClip(c, at, fps);
         return [a, { ...b, start: b.start + frames }];
       }

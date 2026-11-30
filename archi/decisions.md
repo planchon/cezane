@@ -287,3 +287,17 @@ refaits, l'onglet Texte, les outils de Claude. Le cache partagé n'est pas touch
 `fix_words`, qui corrige aussi les sous-titres du montage sur place. *Pourquoi* : le 30, une
 correction faite dans les sous-titres a sauté quand Claude les a refaits, et la réécriture des 341
 mots pour en changer deux lui prenait 36 s.
+
+**D59 — La musique ne se coupe pas avec la voix.** Une coupe de temps (`cut_range`, `remove_clip`
+avec `ripple`) coupe chaque piste, sauf la musique : la chanson continue sans sauter, seule sa fin
+arrive plus tôt (même `srcIn`, durée raccourcie de ce que la coupe prend sous elle). Remettre du
+texte (`insert_range`) l'allonge d'autant au lieu d'y ouvrir un trou. Pour monter la musique
+elle-même, on coupe ses clips. *Pourquoi* : le 30, la musique du projet 2911 était en 23 morceaux
+et sautait de 0,13 à 0,33 s à chaque coupe de la voix, un accroc de rythme toutes les 4 s.
+
+**D60 — Le lecteur charge chaque plan 2 s avant sa coupe, image et son.** Le son de chaque plan est
+un `<Audio>` placé par ses propres `from`/`durationInFrames`, jamais dans une
+`<Sequence layout="none">`, que Remotion ne précharge pas : le son ne se chargeait qu'à la coupe et
+le lecteur s'arrêtait (image et son) à chaque coupe. Les rushes importés avant les proxies reçoivent
+le leur en arrière-plan. *Pourquoi* : le 30, le montage paraissait saccadé dans le lecteur, des
+« cuts plus longs partout ».

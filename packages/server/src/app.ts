@@ -51,6 +51,7 @@ import {
   cutoutPieces,
   cutoutPiece,
   ensureFullRes,
+  ensureProxy,
   ensureVoice,
   eventsPath,
   ffmpeg,
@@ -594,9 +595,20 @@ export class Cezane {
     }, 250);
   }
 
-  /** Cutouts on the proxy (only the passages the montage shows) and the voice through its chain. */
+  /** Proxies missing from old imports, cutouts on the proxy (only the passages the montage shows) and the voice through its chain. */
   private prepare(m: Montage) {
     const s = this.store;
+    // Videos imported before proxies existed: the player would decode their 2560 px copy meanwhile.
+    for (const a of usedAssets(m, s.project.assets)) {
+      if (a.kind !== "video" || a.status !== "ready" || a.derived.proxy) continue;
+      const full = s.cachePath(a, a.derived.normalized);
+      const src = full && existsSync(full) ? full : s.path(a.file);
+      if (!existsSync(src)) continue;
+      this.background(`proxy:${a.id}`, "prepare", `Proxy · ${a.name}`, async (update) => {
+        const patch = await ensureProxy(a, src, (p) => update(p));
+        if (patch.derived?.proxy && s.asset(a.id)) s.updateAsset(a.id, { derived: { proxy: patch.derived.proxy } });
+      });
+    }
     const preset = m.audio.voice;
     if (preset !== "none")
       for (const a of this.voiceAssets(m))

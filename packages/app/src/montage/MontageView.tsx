@@ -203,9 +203,10 @@ export function MontageView() {
                   doubleClickToFullscreen={false}
                   spaceKeyToPlayOrPause={false}
                   moveToBeginningWhenEnded={false}
-                  // Each shot is mounted 1 s before it starts, hidden and already on its first frame:
-                  // without it, a cut shows black while the next shot's video seeks (never in an export).
-                  defaultPremountInSeconds={1}
+                  // Each shot (image and sound) is mounted 2 s before it starts, hidden and already on its
+                  // first frame: without it, the player stops at the cut while the next shot loads
+                  // (never in an export). A premounted shot holds still: it costs a decoder, not decoding.
+                  defaultPremountInSeconds={2}
                   playbackRate={rate}
                   acknowledgeRemotionLicense
                 />

@@ -200,7 +200,11 @@ export function Timeline({ montage, changes, preparing, onRangeComment }: Props)
                         style={{ left: at(c.start), width: Math.max(3, c.duration * ppf - 2) }}
                         title={`${label}\n${timecode(c.start, fps)} → ${timecode(c.start + c.duration, fps)}`}
                         onPointerDown={(e) => e.stopPropagation()}
-                        onClick={() => setUi({ selection: { kind: "clip", id: c.id }, panel: "props" })}
+                        onClick={() => {
+                          // Put the playhead in the middle of the clip so the player shows it right away.
+                          playhead.seek(c.start + Math.floor(c.duration / 2));
+                          setUi({ selection: { kind: "clip", id: c.id }, panel: "props" });
+                        }}
                       >
                         {kind === "v" && thumb && <div className="thumbs" style={{ backgroundImage: `url("${thumb}")` }} />}
                         {kind.startsWith("br") ? thumb ? <img src={thumb} alt="" draggable={false} /> : <Icon size={12} /> : kind !== "v" && <Icon size={12} />}

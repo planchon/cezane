@@ -358,3 +358,16 @@ rush fait avant le 30 novembre) ne sert qu'en attendant et à l'export. *Pourquo
 montait qu'à la première image du titre, et c'était le détourage du rush entier (1440×2560, une image
 clé toutes les 4,3 s). Mesuré sur une copie du projet : 0,9–1 s de gel avant, aucun (≤ 110 ms)
 après.
+
+**D66 — La mémoire se lit et se modifie sur l'accueil, en deux sections.** L'onglet Mémoire de
+l'accueil montre la mémoire de Cézanne (`~/Cezane/Mémoire.md`) et, projet sélectionné, celle du
+projet, un onglet par section, en Markdown rendu et modifiable sur place (comme Obsidian : la
+syntaxe ne réapparaît que sur la ligne où est le curseur), enregistré à mesure. Chaque fichier sépare les **Consignes**
+(ce que j'ai demandé : Claude ne les retire pas sans moi) de ce que Claude a **retenu** seul (il le
+nettoie, en terre cuite). « Retiens ça » écrit une consigne dans le projet, et aussi dans la mémoire
+de Cézanne quand Claude juge la règle durable (`scope: "both"`) ; le prompt ne l'envoie qu'une
+fois. Si Claude écrit pendant que j'édite, ses lignes sont fusionnées dans mon texte. *Pourquoi* :
+je veux voir ce que Claude retient et ne plus lui redire les mêmes choses ; une liste où Claude
+peut tout effacer ne garantit pas qu'une règle tienne. *Écarté* : une liste éditable ligne par
+ligne, j'ai préféré le Markdown libre ; un éditeur WYSIWYG (TipTap), qui réécrit le Markdown en
+l'enregistrant (puces, échappements) alors que Claude et la fusion travaillent sur le texte exact. *Complète D55.*

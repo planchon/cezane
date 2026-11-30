@@ -6,7 +6,7 @@ import { z } from "zod";
 import { type Asset, assetLine, CAPTION_STYLES, captionFixOps, findWordFixes, mergeWordFixes, type WordFixMatch, type LookItem, type Op, clipEnd, findClip, groupsFromPhrases, newId, OpError, previewFile, resolveAnchor, takeGroups, takesText, textDoc } from "@cezane/core";
 import { cacheDir, captionsOps, cutSilencesOps, ffmpeg, greenScreenOps, look, timelineWords, transcriptLines } from "@cezane/engine";
 import type { Cezane } from "./app";
-import { editMemory, memoryPath, readMemory } from "./memory";
+import { editMemory, type MemoryScope, memoryPath, readMemory } from "./memory";
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
@@ -492,14 +492,27 @@ function buildServer(app: Cezane, reelParam?: string, only?: string[]): McpServe
     "memory",
     {
       description:
-        "Your lasting memory, two Markdown files given to you in the system prompt of every session. scope global: the user's taste for all their videos; project: this project (audience, people, brand, tone, choices). add: short bullets; remove: the lines that contain these texts (outdated, or merged into a new bullet). Without add/remove: the file.",
-      inputSchema: { scope: z.enum(["project", "global"]), add: z.array(z.string()).optional(), remove: z.array(z.string()).optional() },
+        "Your lasting memory, in the system prompt of every session; the user reads and edits it on Cezane's home. scope global: all the user's videos; project: this project (audience, people, brand, tone, each reel's direction); both: a lasting rule given in this project, written in both. kind consigne: what the user asked you to remember or stated as a rule (remove or change one only when they ask); retenu (default): what you inferred yourself, and your notes on each reel. add: short bullets; remove: the lines of that kind that contain these texts (outdated, or merged into a new bullet). Without add/remove: the files.",
+      inputSchema: {
+        scope: z.enum(["project", "global", "both"]),
+        kind: z.enum(["consigne", "retenu"]).optional(),
+        add: z.array(z.string()).optional(),
+        remove: z.array(z.string()).optional(),
+      },
     },
-    async ({ scope, add, remove }) => {
-      const path = memoryPath(scope, s.dir);
-      if (!add?.length && !remove?.length) return text(readMemory(path) || "(empty)");
-      const r = editMemory(path, scope, { add, remove }, s.project.name);
-      return text(`saved (${scope})${r.removed ? `, ${r.removed} line(s) removed` : ""}${r.long ? ". The memory is long: merge or remove outdated lines." : ""}`);
+    async ({ scope, kind, add, remove }) => {
+      const scopes: MemoryScope[] = scope === "both" ? ["project", "global"] : [scope];
+      if (!add?.length && !remove?.length) return text(scopes.map((sc) => `[${sc}]\n${readMemory(memoryPath(sc, s.dir)) || "(empty)"}`).join("\n\n"));
+      const notes = scopes.map((sc) => {
+        const r = editMemory(memoryPath(sc, s.dir), sc, { add, remove, kind }, s.project.name);
+        app.memoryChanged(sc);
+        return [
+          r.removed ? `${r.removed} line(s) removed from ${sc}` : "",
+          r.spared ? `${r.spared} consigne(s) in ${sc} also match: the user's, kept (remove them only if they asked, with kind consigne)` : "",
+          r.long ? `${sc} retenu is long: merge or remove outdated lines` : "",
+        ].filter(Boolean);
+      });
+      return text([`saved (${scopes.join(" + ")}, ${kind ?? "retenu"})`, ...notes.flat()].join(". "));
     },
   );
 

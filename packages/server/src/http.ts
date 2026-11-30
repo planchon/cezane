@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, normalize, resolve, sep } from "node:path";
-import { Anchor, CanvasDoc, type GenerateRequest, newId, type Op, type PermissionsPatch, type ProjectsEvent, type ServerEvent, TextActionSchema } from "@cezane/core";
+import { Anchor, CanvasDoc, type GenerateRequest, type MemoryPut, newId, type Op, type PermissionsPatch, type ProjectsEvent, type ServerEvent, TextActionSchema } from "@cezane/core";
 import { CACHE_DIR, LIBRARY_DIR, listModels, REPO_DIR } from "@cezane/engine";
 import type { CaptureRequest, Cezane } from "./app";
 import type { Hub } from "./hub";
@@ -379,6 +379,9 @@ export function startHttp(hub: Hub, port: number) {
     ["GET", /^\/api\/projects\/([\w.-]+)$/, (_r, m) => json(hub.summary(m[1]!))],
     ["DELETE", /^\/api\/projects\/([\w.-]+)$/, (_r, m) => (hub.forget(m[1]!), json({ ok: true }))],
     ["GET", /^\/api\/jobs$/, () => json(hub.scheduler.state())],
+    // Claude's memory: Cezane's (global), or a project's with ?project=id.
+    ["GET", /^\/api\/memory$/, (req) => json(hub.memory(new URL(req.url).searchParams.get("project") ?? undefined))],
+    ["PUT", /^\/api\/memory$/, async (req) => json(hub.putMemory(new URL(req.url).searchParams.get("project") ?? undefined, (await req.json().catch(() => ({}))) as MemoryPut))],
     // What Claude may do without asking (global, ~/Cezane/settings.json).
     ["GET", /^\/api\/settings\/permissions$/, () => json(hub.settings.view())],
     ["PUT", /^\/api\/settings\/permissions$/, async (req) => json(hub.settings.update((await req.json().catch(() => ({}))) as PermissionsPatch))],

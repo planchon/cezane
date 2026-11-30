@@ -52,6 +52,7 @@ Toutes en JSON, types dans `packages/core/src/api.ts`.
 | `POST /api/projects/open {path, init?}` | ouvre un dossier existant (`init` crée cezane.json s'il manque) |
 | `DELETE /api/projects/:id` | oublie le projet |
 | `GET /api/jobs` | `SchedulerState` : limites et jobs de tous les projets |
+| `GET/PUT /api/memory[?project=id]` | la mémoire de Claude, celle de Cézanne ou d'un projet, en deux sections (`MemoryView`) ; le PUT fusionne ce que Claude a écrit depuis `base` |
 | `/api/p/:id/<route>` | toutes les routes de projet : `state`, `events`, `edit`, `undo`, `import`, `upload`, `render` (export), `export/…`, `comments/…`, `claude/…`, `canvas…`, `generate`, `transcript`, `waveform`… |
 | `GET /api/p/:id/reels` | `ReelSummary[]` : les reels du projet (`active` = le reel sélectionné) |
 | `POST /api/p/:id/reels {name, select?}` | crée un reel vide au format du reel sélectionné, et le sélectionne (sauf `select: false`) |
@@ -106,6 +107,10 @@ Un projet contient un ou plusieurs reels (montages). Un seul est **sélectionné
 - Atelier : reels groupés En cours / Prêts. Pastilles : Claude monte (Claude sur ce reel, avec la
   progression de son rendu ou de son job), Rendu, Échec, Rushes (jamais rendu), À envoyer (des
   commentaires pour Claude), Prêt. « Publiés » n'existe pas : le serveur ne le sait pas.
+- Mémoire (colonne de gauche, ou onglet de la barre) : la mémoire de Cézanne, ou celle du projet
+  sélectionné, un onglet Consignes et un onglet Retenu par Claude, en Markdown rendu et modifiable
+  sur place (CodeMirror, `ui/MarkdownEditor.tsx`)
+  ([boucle-claude.md](boucle-claude.md#la-mémoire)).
 
 ## Le watcher
 

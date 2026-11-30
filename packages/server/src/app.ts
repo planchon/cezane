@@ -86,7 +86,7 @@ import {
   withRenderLog,
 } from "@cezane/engine";
 import { ClaudeRunner, newConversationId, TAKES_GUIDE } from "./claude";
-import { memoryPrompt } from "./memory";
+import { type MemoryScope, memoryPrompt } from "./memory";
 import { cliSettings, decide, describeRequest, type PermissionContext, requestExample, SettingsStore } from "./permissions";
 import { checkAssets, classifyFailure, clipsUsing, exportLogPath, missingMessage, readRenderLog, RenderFailureError, repairPrompt, usedAssets } from "./failures";
 import { Jobs, type Scheduler } from "./jobs";
@@ -118,6 +118,7 @@ export type ProjectContext = {
   worker: RenderWorker;
   watch?: boolean; // follow Rushes/, Générés/, Captures/ (default true)
   onChange?: () => void; // the project summary may have changed (home tab)
+  onMemory?: (scope: MemoryScope) => void; // Claude edited a memory file (the home tab's editor reloads it)
   settings?: SettingsStore; // ~/Cezane/settings.json: what Claude may do without asking (shared by every project)
   autoTakes?: boolean; // Claude looks for repeated takes when rushes arrive (default: unless CEZANE_AUTO_TAKES=0)
 };
@@ -301,6 +302,11 @@ export class Cezane {
       this.broadcast({ type: "state", state: this.state() });
       this.ctx.onChange?.();
     }, 80);
+  }
+
+  /** Claude edited the project's or the global memory. */
+  memoryChanged(scope: MemoryScope) {
+    this.ctx.onMemory?.(scope);
   }
 
   changedFiles() {

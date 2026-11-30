@@ -12,6 +12,11 @@
   "dependencies": {
     "@cezane/core": "workspace:*",
     "@cezane/remotion": "workspace:*",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
     "@fontsource-variable/fraunces": "^5.2.8",
     "@fontsource-variable/inter": "^5.2.8",
     "@remotion/effects": "4.0.543",

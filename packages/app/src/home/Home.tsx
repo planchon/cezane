@@ -1,16 +1,19 @@
 import type { Job, ProjectSummary, ReelSummary } from "@cezane/core";
-import { Clapperboard, FolderOpen, Plus, Wrench } from "lucide-react";
+import { Clapperboard, FolderOpen, NotebookPen, Plus, Wrench } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import { useJobs, useProjects } from "../projects";
 import { relTime } from "../ui/format";
 import { newProject, newReel, openFolder, reelTitle } from "../ui/projectActions";
 import { openSetup, SetupCard, useSetup } from "../ui/Setup";
 import { ProjectIcon } from "../ui/TopBar";
+import { MemoryEditor } from "./Memory";
 
 /** Where a reel stands, from what the server knows (no "published": the server does not track it). */
 type Stage = "claude" | "render" | "error" | "rushes" | "review" | "ready";
 type Card = { project: ProjectSummary; reel: ReelSummary; stage: Stage; job?: Job; modifiedAt: string };
 type Filter = "all" | "wip" | "ready";
+/** The reels, or Claude's memory (Cezane's, or the selected project's). */
+type Page = "reels" | "memory";
 
 const live = (j: Job) => j.status === "running" || j.status === "queued";
 
@@ -34,6 +37,7 @@ const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60))
 /**
  * The home tab ("Atelier"): every reel of every project, grouped by where it stands, like a Figma
  * file browser. The left column lists the projects (click: only its reels) and Claude's queue.
+ * « Mémoire »: what Claude remembers, Cezane's for every video, or the selected project's.
  */
 export function Home() {
   const projects = useProjects();
@@ -42,6 +46,7 @@ export function Home() {
   const jobs = sched?.jobs ?? [];
   const [filter, setFilter] = useState<Filter>("all");
   const [only, setOnly] = useState<string>();
+  const [page, setPage] = useState<Page>("reels");
   const focus = only ? list?.find((p) => p.id === only) : undefined;
 
   const cards = useMemo(() => {
@@ -69,10 +74,27 @@ export function Home() {
     <div className="atelier">
       <aside className="hm-side">
         <div className="hm-nav-top">
-          <button className={`nav ${only ? "" : "on"}`} onClick={() => setOnly(undefined)}>
+          <button
+            className={`nav ${!only && page === "reels" ? "on" : ""}`}
+            onClick={() => {
+              setOnly(undefined);
+              setPage("reels");
+            }}
+          >
             <Clapperboard size={16} />
             Atelier
             <span className="r">{visible.reduce((n, p) => n + p.reels.length, 0)}</span>
+          </button>
+          <button
+            className={`nav ${!only && page === "memory" ? "on" : ""}`}
+            title="Ce que Claude applique à toutes tes vidéos : tes consignes et ce qu'il a retenu"
+            onClick={() => {
+              setOnly(undefined);
+              setPage("memory");
+            }}
+          >
+            <NotebookPen size={16} />
+            Mémoire
           </button>
           <button className="nav" onClick={openSetup} title="Les outils dont Cezane a besoin : vérifier, installer">
             <Wrench size={16} />
@@ -116,11 +138,22 @@ export function Home() {
               ["ready", "Prêts", ready.length],
             ] as const
           ).map(([id, label, n]) => (
-            <button key={id} className={`hm-tab ${filter === id ? "on" : ""}`} onClick={() => setFilter(id)}>
+            <button
+              key={id}
+              className={`hm-tab ${page === "reels" && filter === id ? "on" : ""}`}
+              onClick={() => {
+                setFilter(id);
+                setPage("reels");
+              }}
+            >
               {label}
               {id !== "all" && <span className="c3">{n}</span>}
             </button>
           ))}
+          <span className="hm-tab-sep" />
+          <button className={`hm-tab ${page === "memory" ? "on" : ""}`} onClick={() => setPage("memory")} title={focus ? "Ce que Claude retient sur ce projet" : "Ce que Claude applique à toutes tes vidéos"}>
+            Mémoire
+          </button>
           <div className="sp" />
           <button className="btn" onClick={() => void openFolder(projects)}>
             <FolderOpen size={16} />
@@ -135,9 +168,13 @@ export function Home() {
         <div className="hm-body scroll">
           <div className="hm-head">
             <div className="ell">
-              <div className="t24 ell">{focus ? focus.name : "Atelier"}</div>
+              <div className="t24 ell">{focus ? focus.name : page === "memory" ? "Mémoire de Cézanne" : "Atelier"}</div>
               <div className="c2 ell">
-                {!list
+                {page === "memory"
+                  ? focus
+                    ? "Ce que Claude retient sur ce projet. La mémoire de Cézanne s'applique aussi."
+                    : "Ce que Claude applique à toutes tes vidéos, à chaque demande."
+                  : !list
                   ? projects.connected
                     ? "Chargement…"
                     : "Connexion au serveur Cezane…"
@@ -167,18 +204,24 @@ export function Home() {
             )}
           </div>
 
-          {!focus && <SetupCard setup={setup} />}
+          {page === "memory" ? (
+            <MemoryEditor key={focus?.id ?? ""} projectId={focus?.id} />
+          ) : (
+            <>
+              {!focus && <SetupCard setup={setup} />}
 
-          {list && !visible.length && (
-            <div className="hm-empty">
-              <div className="t13 s">Aucun projet pour l'instant</div>
-              <div className="c2">Crée un projet dans ~/Cezane/Projets, ou ouvre un dossier existant.</div>
-            </div>
+              {list && !visible.length && (
+                <div className="hm-empty">
+                  <div className="t13 s">Aucun projet pour l'instant</div>
+                  <div className="c2">Crée un projet dans ~/Cezane/Projets, ou ouvre un dossier existant.</div>
+                </div>
+              )}
+
+              {filter !== "ready" && wip.length > 0 && <Group title="En cours" cards={wip} focus={focus} onOpen={open} />}
+              {filter !== "wip" && ready.length > 0 && <Group title="Prêts" cards={ready} focus={focus} onOpen={open} />}
+              {list && visible.length > 0 && !(filter === "ready" ? ready : filter === "wip" ? wip : cards).length && <div className="hm-empty c2">Rien ici pour l'instant.</div>}
+            </>
           )}
-
-          {filter !== "ready" && wip.length > 0 && <Group title="En cours" cards={wip} focus={focus} onOpen={open} />}
-          {filter !== "wip" && ready.length > 0 && <Group title="Prêts" cards={ready} focus={focus} onOpen={open} />}
-          {list && visible.length > 0 && !(filter === "ready" ? ready : filter === "wip" ? wip : cards).length && <div className="hm-empty c2">Rien ici pour l'instant.</div>}
         </div>
       </main>
     </div>

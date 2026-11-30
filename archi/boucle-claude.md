@@ -67,24 +67,46 @@ fin de son dernier tour.
 
 ## La mémoire
 
-Deux fichiers Markdown que Claude tient avec l'outil `memory`, et que je peux ouvrir et modifier :
+Deux fichiers Markdown que Claude tient avec l'outil `memory`, et que je lis et modifie sur
+l'accueil (onglet Mémoire) ou dans n'importe quel éditeur :
 
+- `~/Cezane/Mémoire.md`, la mémoire de Cézanne : pour toutes les vidéos (« pas d'emoji », « les
+  titres plus bas ») ;
 - `Mémoire.md` à la racine du projet : ce projet (public, personnes, marque, ton) et, pour chaque
   reel, des lignes qui commencent par son nom : la direction que j'ai donnée, les choix tranchés,
-  ce qui reste à faire ;
-- `~/Cezane/Mémoire.md` : mes goûts, pour toutes les vidéos (« pas d'emoji », « les titres plus
-  bas »).
+  ce qui reste à faire.
+
+Chaque fichier a deux sections :
+
+- **Consignes** : ce que j'ai demandé, écrit sur l'accueil ou dicté à Claude (« retiens ça »). Claude
+  les suit en premier et n'en retire ou n'en change une que si je le demande (`kind: "consigne"`).
+  Un `remove` de Claude sans ce `kind` ne touche que ses propres lignes et lui signale les consignes
+  qui correspondaient.
+- **Retenu par Claude** : ce qu'il a déduit seul (un goût vu dans mes commentaires, le public, le
+  ton, les notes de chaque reel). Il le tient à jour, fusionne et retire ce qui est dépassé. Marqué
+  en terre cuite sur l'accueil.
+
+Quand je dis à Claude de retenir quelque chose, il l'écrit en consigne dans le projet, et aussi dans
+la mémoire de Cézanne (`scope: "both"`) quand c'est une règle durable : un goût, une erreur à ne
+plus refaire, une façon de travailler. C'est Claude qui en juge. Un fichier écrit avant les
+sections garde ses lignes en consignes : rien de ce que j'ai pu dicter n'est nettoyé.
 
 C'est ce qui fait le relais entre deux sessions de montage : la session suivante repart du résumé
-du projet et de la mémoire, pas de l'ancienne conversation. Claude la met à jour au fil de l'eau, à
-la fin d'une demande qui a tranché quelque chose, en quelques mots, et retire ce qui est dépassé.
-Pas le journal de ce qu'il a fait, ni ce que le montage montre déjà. *Écarté* : un tour de résumé
-en fin de session, qui relirait toute la conversation (cache expiré) et ferait attendre le
-premier envoi de la session suivante.
+du projet et de la mémoire, pas de l'ancienne conversation. Claude met « Retenu » à jour au fil de
+l'eau, à la fin d'une demande qui a tranché quelque chose, en quelques mots. Pas le journal de ce
+qu'il a fait, ni ce que le montage montre déjà. *Écarté* : un tour de résumé en fin de session, qui
+relirait toute la conversation (cache expiré) et ferait attendre le premier envoi de la session
+suivante.
 
 Les deux fichiers sont dans le prompt système de chaque session, relu à chaque requête
-(`--system-prompt-snapshot off`) : une modification se voit tout de suite et survit à la
-compaction.
+(`--system-prompt-snapshot off`) : une modification, de Claude ou de moi sur l'accueil, se voit
+tout de suite et survit à la compaction. Une ligne présente dans les deux fichiers n'est envoyée
+qu'une fois.
+
+L'éditeur de l'accueil enregistre à mesure que j'écris (`PUT /api/memory`, avec le texte d'où il
+est parti). Si Claude a écrit entre-temps, ses lignes ajoutées ou retirées sont fusionnées dans mon
+texte au lieu d'être écrasées, et chaque écriture est annoncée sur `/api/projects/events` pour que
+les éditeurs ouverts se rechargent.
 
 ## Le cycle de revue
 
@@ -123,7 +145,7 @@ Peu d'outils, avec des descriptions courtes.
 | `capture` | capture d'écran ou enregistrement d'une page web (profil Chrome de Cezane ; `element` pour un post seul) ou du simulateur, dans `Captures/` |
 | `render` | lance l'export, seulement quand je le demande |
 | `resolve` | clôt un commentaire traité avec une note d'une ligne ; `done:false` me le renvoie avec la raison |
-| `memory` | ajoute ou retire des lignes de la mémoire, du projet ou globale |
+| `memory` | ajoute ou retire des lignes de la mémoire (projet, globale ou les deux), en consigne ou en « retenu » |
 | `approve` | réservé au mécanisme de validation des permissions |
 
 ## Frugalité en tokens

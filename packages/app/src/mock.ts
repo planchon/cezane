@@ -18,7 +18,7 @@ import type {
   ExportRecord,
   Workflow,
 } from "@cezane/core";
-import { DEFAULT_PERMISSIONS, isCustomPermissions, LEVEL_PRESETS, type PermissionsPatch, type PermissionsView, SAFE_COMMANDS } from "@cezane/core";
+import { DEFAULT_PERMISSIONS, isCustomPermissions, LEVEL_PRESETS, type MemoryPut, type MemorySections, type MemoryView, mergeMemory, type PermissionsPatch, type PermissionsView, SAFE_COMMANDS, sameMemory } from "@cezane/core";
 
 const now = () => new Date().toISOString();
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
@@ -301,7 +301,29 @@ const permissions: PermissionsView = {
 const permissionsView = (): PermissionsView => ({ ...structuredClone(permissions), custom: isCustomPermissions(permissions) });
 
 /** Global routes (every project). */
+/** Claude's memory files ("" : Cezane's, else a project id). */
+const memories = new Map<string, MemorySections>([
+  [
+    "",
+    {
+      consignes: "## Cadrage\n- **Jamais** de texte ni d'image sur le visage : en haut de l'image, plus petit.\n\n## Titres\n- Pas de police serif.\n- Le hook tient dans les *trois premières secondes*.",
+      retenu: "- Préfère les coupes sèches aux fondus.\n- Les sous-titres en `clean`, deux à quatre mots.",
+    },
+  ],
+]);
+
 function globalRoute(method: string, path: string, body: any): unknown {
+  const mem = /^\/api\/memory(?:\?project=([\w.-]+))?$/.exec(path);
+  if (mem) {
+    const key = mem[1] ?? "";
+    const view = (): MemoryView => ({ ...(memories.get(key) ?? { consignes: "", retenu: "" }), scope: key ? "project" : "global", projectId: mem[1], path: key ? `~/Cezane/Projets/${key}/Mémoire.md` : "~/Cezane/Mémoire.md" });
+    if (method === "PUT") {
+      const b = body as MemoryPut;
+      const current = view();
+      memories.set(key, b.base && !sameMemory(b.base, current) ? mergeMemory(b.base, b, current) : { consignes: b.consignes, retenu: b.retenu });
+    }
+    return view();
+  }
   if (method === "GET" && path === "/api/settings/permissions") return permissionsView();
   if (method === "PUT" && path === "/api/settings/permissions") {
     const b = body as PermissionsPatch;

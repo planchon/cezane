@@ -273,10 +273,11 @@ const summarize = (tool: string | undefined, input: unknown): string => {
     case "resolve":
       return `${i.commentId ?? ""}${i.done === false ? " renvoyé" : ""} · ${String(i.note ?? "").slice(0, 80)}`;
     case "memory": {
-      const where = i.scope === "global" ? "toutes les vidéos" : "ce projet";
+      const where = i.scope === "global" ? "toutes les vidéos" : i.scope === "both" ? "ce projet et toutes les vidéos" : "ce projet";
       const add = [].concat(i.add ?? []).join(" · ");
       const rm = [].concat(i.remove ?? []).join(" · ");
-      return [add && `retenu pour ${where} : ${add}`, rm && `oublié : ${rm}`].filter(Boolean).join(" ; ").slice(0, 160) || `relu (${where})`;
+      const what = i.kind === "consigne" ? "consigne" : "retenu";
+      return [add && `${what} pour ${where} : ${add}`, rm && `oublié : ${rm}`].filter(Boolean).join(" ; ").slice(0, 160) || `relu (${where})`;
     }
     case "generate":
       return `${i.model ?? ""} · ${String(i.prompt ?? "").slice(0, 70)}`;

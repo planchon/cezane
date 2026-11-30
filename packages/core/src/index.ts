@@ -11,3 +11,4 @@ export * from "./text";
 export * from "./preview";
 export * from "./context";
 export * from "./fixes";
+export * from "./memory";

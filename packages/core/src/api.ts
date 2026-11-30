@@ -198,7 +198,10 @@ export type ProjectSummary = {
 };
 
 /** Server-sent events on GET /api/projects/events (home tab). */
-export type ProjectsEvent = { type: "projects"; projects: ProjectSummary[] };
+export type ProjectsEvent =
+  | { type: "projects"; projects: ProjectSummary[] }
+  // A memory file changed (Claude's tool, or another window): editors showing it reload it.
+  | { type: "memory"; scope: "global" | "project"; projectId?: string };
 
 /** Global job scheduler: limits and every job of every project. */
 export type SchedulerState = {
@@ -315,6 +318,8 @@ export type GraphicInfo = { name: string; description: string; props: Record<str
  * POST   /api/projects/open {path, init?} remember an existing folder (init: create cezane.json if absent) → ProjectSummary
  * DELETE /api/projects/:id                forget (close) a project; its folder is left untouched
  * GET    /api/jobs                        SchedulerState (every project)
+ * GET    /api/memory[?project=id]         MemoryView: Cezane's memory (~/Cezane/Mémoire.md), or a project's (its Mémoire.md)
+ * PUT    /api/memory[?project=id] {consignes, retenu, base?}  → MemoryView (base: what the editor started from; Claude's edits since are merged in)
  * GET    /api/settings/permissions        PermissionsView: what Claude may do without asking (global, ~/Cezane/settings.json)
  * PUT    /api/settings/permissions {level?, categories?}  → PermissionsView (a new level resets the switches to its preset)
  * POST   /api/settings/permissions/rules {rule}           add a rule → PermissionsView

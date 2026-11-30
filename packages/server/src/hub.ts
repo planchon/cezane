@@ -1,9 +1,10 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { Comment, ExportRecord, Job, Project, ProjectsEvent, ProjectSummary } from "@cezane/core";
+import type { Comment, ExportRecord, Job, MemoryPut, MemoryView, Project, ProjectsEvent, ProjectSummary } from "@cezane/core";
 import { PACKAGED, REPO_DIR, RenderWorker } from "@cezane/engine";
 import { Cezane } from "./app";
 import { Scheduler } from "./jobs";
+import { globalMemoryPath, MEMORY_FILE, type MemoryScope, putMemory, readSections } from "./memory";
 import { projectFileUrl, readMontage, reelSummaries } from "./reels";
 import { ProjectRegistry, type RegistryEntry } from "./registry";
 import { SettingsStore } from "./permissions";
@@ -112,7 +113,7 @@ export class Hub {
     if (!e) throw new HttpError(404, `unknown project ${id}`);
     if (!existsSync(join(e.path, "cezane.json"))) throw new HttpError(404, `project folder missing: ${e.path}`);
     const { store } = ProjectStore.open(e.path);
-    const app = new Cezane(store, { id, port: this.port, scheduler: this.scheduler, worker: this.worker, watch: this.opts.watch, onChange: () => this.projectsChanged(), settings: this.settings });
+    const app = new Cezane(store, { id, port: this.port, scheduler: this.scheduler, worker: this.worker, watch: this.opts.watch, onChange: () => this.projectsChanged(), onMemory: (scope) => this.memoryChanged(scope === "global" ? undefined : id), settings: this.settings });
     this.apps.set(id, app);
     this.registry.touch(id);
     this.projectsChanged();
@@ -219,6 +220,35 @@ export class Hub {
       this.lastProjects = text;
       for (const l of this.projectListeners) l({ type: "projects", projects });
     }, 1000);
+  }
+
+  /** The memory file of a project, or Cezane's global one (no project): read without opening the project. */
+  private memoryFile(projectId?: string): { path: string; scope: MemoryScope; name?: string } {
+    if (!projectId) return { path: globalMemoryPath(), scope: "global" };
+    const e = this.registry.get(projectId);
+    if (!e) throw new HttpError(404, `unknown project ${projectId}`);
+    if (!existsSync(join(e.path, "cezane.json"))) throw new HttpError(404, `project folder missing: ${e.path}`);
+    return { path: join(e.path, MEMORY_FILE), scope: "project", name: this.summary(projectId).name };
+  }
+
+  memory(projectId?: string): MemoryView {
+    const f = this.memoryFile(projectId);
+    return { ...readSections(f.path), scope: f.scope, projectId, path: f.path };
+  }
+
+  /** The user's edit from the home tab, merged with what Claude wrote meanwhile. */
+  putMemory(projectId: string | undefined, put: MemoryPut): MemoryView {
+    if (typeof put?.consignes !== "string" || typeof put?.retenu !== "string") throw new HttpError(400, "consignes and retenu required");
+    const f = this.memoryFile(projectId);
+    const sections = putMemory(f.path, f.scope, put, f.name);
+    this.memoryChanged(projectId);
+    return { ...sections, scope: f.scope, projectId, path: f.path };
+  }
+
+  /** A memory file changed: the home tab's editors showing it reload it. */
+  memoryChanged(projectId?: string) {
+    const e: ProjectsEvent = { type: "memory", scope: projectId ? "project" : "global", projectId };
+    for (const l of this.projectListeners) l(e);
   }
 
   async stop() {

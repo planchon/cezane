@@ -9,7 +9,7 @@ mon-projet/
   Captures/            captures simulateur et web
   Collés/              ce que je colle dans un commentaire ou l'onglet Claude, vidéos téléchargées depuis un lien
   Exports/             exports, un par reel, écrasé à chaque export (« mon-reel.mp4 »)
-  Mémoire.md           ce que Claude retient sur ce projet (je peux le modifier)
+  Mémoire.md           mes consignes et ce que Claude retient sur ce projet (je peux le modifier)
   cezane.json          index du projet : réglages, assets, liste des documents
   montages/<id>.json   timeline d'un montage
   canvases/<id>.json   contenu d'un canvas

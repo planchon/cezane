@@ -1,4 +1,4 @@
-import type { ProjectSummary, SchedulerState } from "@cezane/core";
+import type { ProjectsEvent, ProjectSummary, SchedulerState } from "@cezane/core";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, get, post, setActiveProject, subscribeProjects } from "./api";
 
@@ -51,7 +51,11 @@ type Ctx = {
   /** Opens a folder; `init` makes it a project when it has no cezane.json. */
   openFolder: (path: string, init?: boolean) => Promise<ProjectSummary>;
   summary: (id: string | null | undefined) => ProjectSummary | undefined;
+  /** A memory file changed (or the server came back: every editor reloads). Returns the unsubscribe. */
+  onMemory: (l: (e: MemoryEvent | undefined) => void) => () => void;
 };
+
+type MemoryEvent = Extract<ProjectsEvent, { type: "memory" }>;
 
 const ProjectsCtx = createContext<Ctx | null>(null);
 
@@ -71,14 +75,24 @@ export function ProjectsProvider({ children }: { children: ReactNode }) {
   });
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const [connected, setConnected] = useState(false);
+  const memoryListeners = useRef(new Set<(e: MemoryEvent | undefined) => void>());
+  const onMemory = useCallback((l: (e: MemoryEvent | undefined) => void) => {
+    memoryListeners.current.add(l);
+    return () => void memoryListeners.current.delete(l);
+  }, []);
 
   useEffect(
     () =>
       subscribeProjects(
-        (e) => setProjects(e.projects),
+        (e) => {
+          if (e.type === "memory") for (const l of memoryListeners.current) l(e);
+          else setProjects(e.projects);
+        },
         (ok) => {
           setConnected(ok);
-          if (ok) get<ProjectSummary[]>("/api/projects").then(setProjects, () => {});
+          if (!ok) return;
+          get<ProjectSummary[]>("/api/projects").then(setProjects, () => {});
+          for (const l of memoryListeners.current) l(undefined);
         },
       ),
     [],
@@ -167,8 +181,8 @@ export function ProjectsProvider({ children }: { children: ReactNode }) {
   const summary = useCallback((id: string | null | undefined) => (id ? projects?.find((p) => p.id === id) : undefined), [projects]);
 
   const value = useMemo(
-    () => ({ projects, connected, tabs, active, open, activate, close, patchTab, createProject, openFolder, summary }),
-    [projects, connected, tabs, active, open, activate, close, patchTab, createProject, openFolder, summary],
+    () => ({ projects, connected, tabs, active, open, activate, close, patchTab, createProject, openFolder, summary, onMemory }),
+    [projects, connected, tabs, active, open, activate, close, patchTab, createProject, openFolder, summary, onMemory],
   );
   return <ProjectsCtx.Provider value={value}>{children}</ProjectsCtx.Provider>;
 }

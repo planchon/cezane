@@ -8,7 +8,7 @@ import { CACHE_DIR } from "@cezane/engine";
 import { BUILTIN_TOOLS } from "./claude";
 import { startHttp } from "./http";
 import { Hub } from "./hub";
-import { editMemory, memoryPrompt } from "./memory";
+import { editMemory, memoryPrompt, putMemory, readSections } from "./memory";
 import { legacyComment } from "./store";
 
 const t = tempDir("cezane-conversation-");
@@ -93,8 +93,8 @@ echo '{"type":"result","is_error":false,"result":"ok"}'
     expect(arg(args, "--system-prompt-snapshot")).toBe("off");
     // The guide and the memory: one multi-line argument.
     const system = args.slice(args.indexOf("--append-system-prompt") + 1).join("\n");
-    expect(system).toContain("Memory (yours");
-    expect(system).toContain("## This project\n- Le public : des développeurs indés");
+    expect(system).toContain("Memory (kept with the `memory` tool");
+    expect(system).toContain("## This project\n### Retenu par Claude (yours: keep it short and current)\n- Le public : des développeurs indés");
     const message = args.join("\n");
     expect(message).toContain("Monte ce titre");
     expect(message).toContain("Where the user is: frame 45 (1.5s)");
@@ -180,7 +180,7 @@ echo '{"type":"result","is_error":false,"result":"ok"}'
     expect(fresh).not.toBe(old);
     let message = args.slice(args.indexOf("--append-system-prompt") + 1).join("\n");
     expect(message).toContain("Project summary (the same as `overview`)");
-    expect(message).toContain("## This project\n- Le public : des développeurs indés");
+    expect(message).toContain("## This project\n### Retenu par Claude (yours: keep it short and current)\n- Le public : des développeurs indés");
     expect(message).not.toContain("Le titre est trop haut"); // handled comments: the memory carries what matters
 
     // An hour later: the session is over, the next send starts another one.
@@ -249,18 +249,54 @@ echo '{"type":"result","is_error":false,"result":"ok"}'
 describe("memory files", () => {
   const m = tempDir("cezane-memory-");
   afterAll(() => m.cleanup());
-  test("bullets are added once, removed by their text, and given to Claude without the header", () => {
-    const file = join(m.dir, "Mémoire.md");
-    editMemory(file, "project", { add: ["Pas d'emoji", "- Ton calme"] }, "Démo");
-    editMemory(file, "project", { add: ["Pas d'emoji", "Titres en bas"], remove: ["Ton calme"] }, "Démo");
+  const file = join(m.dir, "Mémoire.md");
+
+  test("Claude's lines go to « Retenu par Claude », added once, removed by their text; consignes are spared", () => {
+    editMemory(file, "project", { add: ["Pas d'emoji"], kind: "consigne" }, "Démo");
+    editMemory(file, "project", { add: ["Pas d'emoji", "- Ton calme", "Public : développeurs"] }, "Démo");
+    const r = editMemory(file, "project", { add: ["Titres en bas"], remove: ["Ton calme", "emoji"] }, "Démo");
+    expect(r.removed).toBe(1);
+    expect(r.spared).toBe(1); // "Pas d'emoji" is the user's
     const text = readFileSync(file, "utf8");
-    expect(text).toStartWith("# Mémoire de Claude · Démo");
+    expect(text).toStartWith("# Mémoire · Démo");
     expect(text.match(/Pas d'emoji/g)!.length).toBe(1);
-    expect(text).not.toContain("Ton calme");
-    expect(text).toContain("- Titres en bas");
+    expect(readSections(file)).toEqual({ consignes: "- Pas d'emoji", retenu: "- Public : développeurs\n- Titres en bas" });
+    // Asked by the user: kind consigne removes it.
+    expect(editMemory(file, "project", { remove: ["emoji"], kind: "consigne" }, "Démo").sections.consignes).toBe("");
+  });
+
+  test("a file from before the sections keeps its lines as consignes, and gets the new header on the next write", () => {
+    writeFileSync(file, "# Mémoire de Claude · Démo\n\nCe que Claude retient sur ce projet. Tu peux modifier ce fichier.\n\n- Jamais sur le visage\n");
+    editMemory(file, "project", { add: ["Aime les coupes sèches"] }, "Démo");
+    expect(readSections(file)).toEqual({ consignes: "- Jamais sur le visage", retenu: "- Aime les coupes sèches" });
+    expect(readFileSync(file, "utf8")).not.toContain("Mémoire de Claude");
+  });
+
+  test("the user's edit from the home tab: Claude's lines written meanwhile are merged in, not lost", () => {
+    writeFileSync(file, "");
+    const base = putMemory(file, "project", { consignes: "- a", retenu: "" }, "Démo");
+    editMemory(file, "project", { add: ["vu par Claude"] }, "Démo");
+    const saved = putMemory(file, "project", { consignes: "- a\n- b", retenu: "", base }, "Démo");
+    expect(saved).toEqual({ consignes: "- a\n- b", retenu: "- vu par Claude" });
+    expect(readSections(file)).toEqual(saved);
+  });
+
+  test("the prompt labels the sections and sends a rule saved in both files once", () => {
+    // Never the real ~/Cezane: the preload (packages/server/bunfig.toml) points CEZANE_HOME at a temp folder.
+    const home = process.env.CEZANE_HOME;
+    if (!home) throw new Error("run the tests from packages/server");
+    mkdirSync(home, { recursive: true });
+    const global = join(home, "Mémoire.md");
+    writeFileSync(global, "");
+    writeFileSync(file, "");
+    editMemory(file, "project", { add: ["Pas de serif", "Le public : des indés"], kind: "consigne" }, "Démo");
+    editMemory(global, "global", { add: ["Pas de serif"], kind: "consigne" });
     const prompt = memoryPrompt(m.dir);
-    expect(prompt).toContain("## This project\n- Pas d'emoji\n- Titres en bas");
-    expect(prompt).not.toContain("# Mémoire de Claude");
+    expect(prompt.match(/Pas de serif/g)!.length).toBe(1);
+    expect(prompt).toContain("## All the user's videos (global)\n### Consignes (the user's: follow them; remove or change one only when they ask)\n- Pas de serif");
+    expect(prompt).toContain("## This project\n### Consignes (the user's: follow them; remove or change one only when they ask)\n- Le public : des indés");
+    expect(prompt).not.toContain("# Mémoire");
+    rmSync(global);
   });
 });
 

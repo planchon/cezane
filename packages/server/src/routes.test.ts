@@ -105,6 +105,47 @@ describe("routes", () => {
     expect(await rpc("/mcp", "overview")).toContain('Project "Projet par défaut"');
   });
 
+  test("memory: Cezane's and each project's, Claude's edits merged into the user's and announced on the home stream", async () => {
+    type View = { consignes: string; retenu: string; scope: string; path: string };
+    const empty = await get<View>("/api/memory");
+    expect(empty).toMatchObject({ consignes: "", retenu: "", scope: "global" });
+    expect(empty.path).toBe(join(process.env.CEZANE_HOME!, "Mémoire.md"));
+    expect((await call("GET", "/api/memory?project=nope")).status).toBe(404);
+    expect((await call("PUT", "/api/memory", {})).status).toBe(400);
+
+    // The home stream: the first event is the project list, then the memory ones.
+    const ctrl = new AbortController();
+    const reader = (await fetch(`${base}/api/projects/events`, { signal: ctrl.signal })).body!.getReader();
+    const events: { type: string; scope?: string; projectId?: string }[] = [];
+    void (async () => {
+      for (;;) {
+        const { value, done } = await reader.read().catch(() => ({ value: undefined, done: true }));
+        if (done) return;
+        for (const line of new TextDecoder().decode(value).split("\n")) if (line.startsWith("data: ")) events.push(JSON.parse(line.slice(6)));
+      }
+    })();
+
+    const base0 = (await call<View>("PUT", `/api/memory?project=${a.id}`, { consignes: "- Titres en haut", retenu: "" })).data;
+    expect(base0.scope).toBe("project");
+    // Claude, through its tool: a lasting rule, in the project and in Cezane's memory.
+    const r = await fetch(`${base}/api/p/${a.id}/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory", arguments: { scope: "both", kind: "consigne", add: ["Pas de serif"] } } }),
+    });
+    expect(((await r.json()) as { result: { content: { text: string }[] } }).result.content[0]!.text).toStartWith("saved (project + global, consigne)");
+    expect((await get<View>("/api/memory")).consignes).toBe("- Pas de serif");
+    // The user saves from an editor opened before Claude's line: it is kept.
+    const saved = (await call<View>("PUT", `/api/memory?project=${a.id}`, { consignes: "- Titres en haut, petits", retenu: "", base: base0 })).data;
+    expect(saved.consignes).toBe("- Titres en haut, petits\n- Pas de serif");
+
+    await Bun.sleep(50);
+    ctrl.abort();
+    const memory = events.filter((e) => e.type === "memory");
+    expect(memory).toContainEqual({ type: "memory", scope: "global" });
+    expect(memory.filter((e) => e.projectId === a.id).length).toBeGreaterThanOrEqual(3);
+  });
+
   test("files listing and reveal", async () => {
     const dir = hub.get(a.id).store.dir;
     mkdirSync(join(dir, "Rushes/Jour 1"), { recursive: true });

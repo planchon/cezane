@@ -371,3 +371,14 @@ je veux voir ce que Claude retient et ne plus lui redire les mêmes choses ; une
 peut tout effacer ne garantit pas qu'une règle tienne. *Écarté* : une liste éditable ligne par
 ligne, j'ai préféré le Markdown libre ; un éditeur WYSIWYG (TipTap), qui réécrit le Markdown en
 l'enregistrant (puces, échappements) alors que Claude et la fusion travaillent sur le texte exact. *Complète D55.*
+
+**D67 — Un thème sombre, au choix : Système, Clair ou Sombre.** Le réglage est en bas de la colonne
+de l'accueil (« Apparence ») ; « Système » par défaut suit macOS, et sur iPhone le thème du
+téléphone. Le sombre reprend les gris de Figma UI3 sombre (panneaux `#2c2c2c`, champs `#383838`,
+bordures `#444`, texte blanc à 100 / 70 / 40 %) sur un canvas neutre `#1e1e1e` avec le même grain
+fin. Le bleu Cézanne et la terre cuite gardent leurs aplats ; leurs tons de texte s'éclaircissent,
+sinon ils tombent sous 3:1 sur le fond sombre. La vidéo, les couleurs des sous-titres et les
+pastilles de projet ne changent pas. Toute couleur de l'interface passe par les variables de
+`styles.css` (`:root` et `:root[data-theme="dark"]`), jamais en dur. *Pourquoi* : je veux pouvoir
+monter le soir sans être ébloui, sans quitter le look Figma. *Écarté* : suivre macOS sans réglage ;
+un canvas graphite chaud ou bleu nuit (j'avais déjà refusé le beige puis le bleu en clair).

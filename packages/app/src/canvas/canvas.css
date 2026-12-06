@@ -19,7 +19,7 @@
 .md-tile.empty { gap: 4px; align-content: center; justify-items: center; text-align: center; padding: 8px; }
 .md-tile.wait {
   color: var(--c-600);
-  background: repeating-linear-gradient(135deg, #f1f1f0 0 6px, #e8e8e7 6px 12px);
+  background: repeating-linear-gradient(135deg, var(--stripe-c) 0 6px, var(--stripe-d) 6px 12px);
   background-size: 200% 200%;
   animation: md-stripes 2.4s linear infinite;
 }
@@ -75,7 +75,7 @@
 .md-hint { white-space: normal; padding: 4px 16px; }
 
 /* "Enregistré dans …" */
-.md-toast { position: absolute; right: 16px; top: 64px; z-index: 350; max-width: calc(100% - 32px); display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 12px; border-radius: var(--r-l); background: #1e1e1e; color: #fff; box-shadow: var(--e400); }
+.md-toast { position: absolute; right: 16px; top: 64px; z-index: 350; max-width: calc(100% - 32px); display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 12px; border-radius: var(--r-l); background: var(--tip); color: #fff; box-shadow: var(--e400); }
 .md-toast svg.lucide { color: #fff; }
 .md-toast .btn { background: transparent; color: #fff; border-color: rgba(255, 255, 255, 0.25); }
 .md-toast .btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.1); }

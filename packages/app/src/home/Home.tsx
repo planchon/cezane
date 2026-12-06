@@ -1,11 +1,12 @@
 import type { Job, ProjectSummary, ReelSummary } from "@cezane/core";
-import { Clapperboard, FolderOpen, NotebookPen, Plus, Wrench } from "lucide-react";
+import { Clapperboard, FolderOpen, Monitor, Moon, NotebookPen, Plus, Sun, Wrench } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import { useJobs, useProjects } from "../projects";
 import { relTime } from "../ui/format";
 import { newProject, newReel, openFolder, reelTitle } from "../ui/projectActions";
 import { openSetup, SetupCard, useSetup } from "../ui/Setup";
 import { ProjectIcon } from "../ui/TopBar";
+import { setThemePref, type ThemePref, useThemePref } from "../ui/theme";
 import { MemoryEditor } from "./Memory";
 
 /** Where a reel stands, from what the server knows (no "published": the server does not track it). */
@@ -127,6 +128,7 @@ export function Home() {
           ))}
         </div>
         <ClaudeQueue jobs={jobs} projects={list ?? []} />
+        <ThemeSwitch />
       </aside>
 
       <main className="hm-main">
@@ -361,6 +363,29 @@ function ClaudeQueue({ jobs, projects }: { jobs: Job[]; projects: ProjectSummary
         </div>
       ))}
       {rows.length > shown.length && <div className="c3">+ {rows.length - shown.length} autres</div>}
+    </div>
+  );
+}
+
+const THEMES: [ThemePref, string, ReactNode][] = [
+  ["system", "Comme macOS", <Monitor key="s" size={14} />],
+  ["light", "Clair", <Sun key="l" size={14} />],
+  ["dark", "Sombre", <Moon key="d" size={14} />],
+];
+
+/** Système / Clair / Sombre, at the foot of the sidebar (see ui/theme.ts). */
+function ThemeSwitch() {
+  const pref = useThemePref();
+  return (
+    <div className="hm-theme">
+      <span className="c2">Apparence</span>
+      <div className="seg" role="radiogroup" aria-label="Apparence">
+        {THEMES.map(([id, label, icon]) => (
+          <button key={id} role="radio" aria-checked={pref === id} className={pref === id ? "on" : ""} title={label} aria-label={label} onClick={() => setThemePref(id)}>
+            {icon}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

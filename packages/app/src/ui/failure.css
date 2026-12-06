@@ -19,7 +19,7 @@
 .fail-acts .fail-more { margin-left: auto; color: var(--text-2); }
 .btn.cl { background: var(--c-500); border-color: var(--c-500); color: #fff; }
 .btn.cl svg.lucide { color: #fff; }
-.btn.cl:hover:not(:disabled) { background: var(--c-600); border-color: var(--c-600); }
+.btn.cl:hover:not(:disabled) { background: var(--c-fill-h); border-color: var(--c-fill-h); }
 .btn.cl:disabled { background: var(--c-300); border-color: var(--c-300); color: #fff; }
 
 /* on the empty Timeline stage */
@@ -28,7 +28,7 @@
 
 /* the version menu: a failed version */
 .fail-chip { margin-left: auto; height: 16px; padding: 0 6px; border-radius: var(--r-s); background: var(--red-100); color: var(--red-600); font-weight: 550; display: inline-flex; align-items: center; }
-.menu-item:hover:not(:disabled) .fail-chip { background: #fff; color: var(--b-600); }
+.menu-item:hover:not(:disabled) .fail-chip { background: #fff; color: var(--b-fill-h); }
 .vrow .fail-chip + .by { margin-left: 0; }
 
 /* "Voir le détail" */

@@ -1,10 +1,10 @@
 // Electron shell: makes sure `cezane serve` runs, then shows its UI in one window.
 import { spawn } from "node:child_process";
 import type { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, shell } from "electron";
 
 // Where main.cjs runs from. Not __dirname: `bun build` inlines it as the source folder at build time.
 // Electron 45 gives require.main.filename as "electron": then the app folder and its package.json
@@ -119,6 +119,27 @@ ipcMain.handle("cezane:pick-folder", async (e) => {
   return r.canceled ? null : (r.filePaths[0] ?? null);
 });
 
+// Système / Clair / Sombre (src/ui/theme.ts): nativeTheme drives the title bar and the page's
+// prefers-color-scheme; saved here too so the next window opens on the right background.
+const themeFile = () => join(app.getPath("userData"), "theme.txt");
+const windowBg = () => (nativeTheme.shouldUseDarkColors ? "#1E1E1E" : "#EFEFEE");
+function loadTheme() {
+  try {
+    const v = readFileSync(themeFile(), "utf8").trim();
+    if (v === "light" || v === "dark") nativeTheme.themeSource = v;
+  } catch {}
+}
+ipcMain.on("cezane:theme", (e, pref: unknown) => {
+  if (pref !== "system" && pref !== "light" && pref !== "dark") return;
+  if (nativeTheme.themeSource !== pref) {
+    nativeTheme.themeSource = pref;
+    try {
+      writeFileSync(themeFile(), pref);
+    } catch {}
+  }
+  BrowserWindow.fromWebContents(e.sender)?.setBackgroundColor(windowBg());
+});
+
 async function createWindow() {
   const img = icon();
   if (img && process.platform === "darwin") app.dock?.setIcon(img);
@@ -131,7 +152,7 @@ async function createWindow() {
     titleBarStyle: "hiddenInset",
     // Centred in the app's 40 px top strip (the future project tabs), which is the drag region.
     trafficLightPosition: { x: 14, y: 14 },
-    backgroundColor: "#EFEFEE",
+    backgroundColor: windowBg(),
     icon: img,
     show: false,
     webPreferences: { contextIsolation: true, sandbox: true, preload: join(HERE, "preload.cjs") },
@@ -153,7 +174,10 @@ async function createWindow() {
 app.setName("Cezane");
 // Its own Electron profile when asked (a release copy tested next to the dev app, which uses the default one).
 if (process.env.CEZANE_USER_DATA) app.setPath("userData", resolve(process.env.CEZANE_USER_DATA));
-app.whenReady().then(createWindow);
+app.whenReady().then(() => {
+  loadTheme();
+  return createWindow();
+});
 app.on("window-all-closed", () => app.quit());
 app.on("activate", () => {
   if (!BrowserWindow.getAllWindows().length) void createWindow();

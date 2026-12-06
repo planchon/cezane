@@ -1,5 +1,10 @@
 /** What the Electron preload exposes (electron/preload.ts). Absent in a plain browser. */
-type CezaneBridge = { pickFolder: () => Promise<string | null>; pathForFile?: (file: File) => string };
+type CezaneBridge = {
+  pickFolder: () => Promise<string | null>;
+  pathForFile?: (file: File) => string;
+  /** Older app builds lack it. */
+  setTheme?: (pref: "system" | "light" | "dark") => void;
+};
 
 declare global {
   interface Window {

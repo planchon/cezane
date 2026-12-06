@@ -6,6 +6,7 @@ import { api, get, isMock, post, uploadFiles } from "../api";
 import { FilePanel } from "../medias/FilePanel";
 import { useApp } from "../store";
 import { ViewSwitcher } from "../ui/Pickers";
+import { useTheme } from "../ui/theme";
 import { toast } from "../ui/toast";
 import { Composer } from "./Composer";
 import { refuseStrayDrops, useMedias } from "../medias/context";
@@ -92,8 +93,12 @@ function GenCanvas() {
   const [doc, setDoc] = useState<CanvasDoc>();
   const [editor, setEditor] = useState<Editor>();
   const [models, setModels] = useState<ModelInfo[]>([]);
+  const theme = useTheme();
   const latest = useRef(m);
   latest.current = m;
+
+  // tldraw's own chrome (menus, handles) follows the app theme; our colors come from styles.css.
+  useEffect(() => editor?.user.updateUserPreferences({ colorScheme: theme }), [editor, theme]);
 
   // Open the first canvas of the project (create one if needed).
   useEffect(() => {
@@ -226,7 +231,7 @@ function GenCanvas() {
         shapeUtils={shapeUtils}
         components={components}
         onMount={(ed) => {
-          ed.user.updateUserPreferences({ colorScheme: "light" });
+          ed.user.updateUserPreferences({ colorScheme: theme });
           if (isMock) (window as unknown as { __editor: Editor }).__editor = ed;
           if (toCreate.length) {
             materialize(ed, toCreate);

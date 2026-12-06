@@ -8,8 +8,10 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { ProjectsProvider } from "./projects";
 import { AppProvider } from "./store";
+import { initTheme } from "./ui/theme";
 
 if (navigator.userAgent.includes("Electron")) document.documentElement.classList.add("is-electron");
+initTheme();
 
 createRoot(document.getElementById("root")!).render(
   <ProjectsProvider>
